@@ -61,6 +61,7 @@ A task is done only when `make test lint sec` passes. Run `make e2e` for anythin
 - Keep PRs small. If a change touches more than ~400 lines, split it.
 - Wrap errors with context: `fmt.Errorf("resolve host %q: %w", name, err)`. No panics outside `main`.
 - No global state. Pass dependencies explicitly.
+- Use `codegraph_explore` to find symbols, callers and the impact of a change before grepping or reading whole files.
 - If something is unclear, ask. Do not invent product behaviour.
 
 ## Keep going vs. stop and ask
