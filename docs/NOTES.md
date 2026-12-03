@@ -23,4 +23,7 @@ Options:
   The pre-scanner is already most of option A, and a bug in it lets `Include` reach the disk.
 - **C. Patch or fork ssh_config.** More upkeep than A.
 
-Decision needed: A, B or C. If A, remove `kevinburke/ssh_config` from the spec's `approved_dependencies` and from CLAUDE.md's stack list.
+**Decision (2026-12-03): A.** Own parser in `internal/importer`; spec and CLAUDE.md updated.
+Later: an e2e test that compares our parse with OpenSSH's `ssh -G -F <fixture> <alias>` output.
+
+Original question: A, B or C. If A, remove `kevinburke/ssh_config` from the spec's `approved_dependencies` and from CLAUDE.md's stack list.

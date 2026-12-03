@@ -1,0 +1,244 @@
+package importer
+
+import (
+	"fmt"
+	"io/fs"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/anasaljboor/tazsh/internal/core"
+)
+
+// hostView flattens a Host for comparison; "" and 0 mean "not set".
+type hostView struct {
+	Name, Address, User string
+	Port                int
+	Identity, Jump      string
+}
+
+func view(hs []core.Host) []hostView {
+	deref := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	var out []hostView
+	for _, h := range hs {
+		v := hostView{Name: h.Name, Address: h.Address, User: deref(h.Settings.User),
+			Identity: deref(h.Settings.IdentityID), Jump: deref(h.Settings.JumpHostID)}
+		if h.Settings.Port != nil {
+			v.Port = *h.Settings.Port
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+// fixtures is rooted at testdata, so tests cannot read outside it.
+var fixtures = os.DirFS("testdata")
+
+type wantWarn struct {
+	line int
+	has  string
+}
+
+func importFile(t *testing.T, name string) *ImportResult {
+	t.Helper()
+	f, err := fixtures.Open(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	res, err := ImportSSHConfig(f, "Imported")
+	if err != nil {
+		t.Fatalf("ImportSSHConfig: %v", err)
+	}
+	return res
+}
+
+func TestImportSSHConfig(t *testing.T) {
+	tests := []struct {
+		file  string
+		hosts []hostView
+		ids   int
+		warns []wantWarn
+	}{
+		{
+			file: "simple.conf",
+			hosts: []hostView{
+				{Name: "web", Address: "web.example.test", User: "deploy", Port: 2222},
+				{Name: "db", Address: "10.0.0.5", User: "postgres"},
+				{Name: "cache", Address: "cache.example.test"},
+			},
+		},
+		{
+			file: "shared_identity.conf",
+			hosts: []hostView{
+				{Name: "a", Address: "a.example.test", Identity: "identity:/fake/keys/shared"},
+				{Name: "b", Address: "b.example.test", Identity: "identity:/fake/keys/shared"},
+				{Name: "c", Address: "c.example.test", Identity: "identity:~/fake/keys/other"},
+			},
+			ids:   2,
+			warns: []wantWarn{{10, "IdentityFile"}},
+		},
+		{
+			file: "jump.conf",
+			hosts: []hostView{
+				{Name: "app", Address: "10.0.0.3", Jump: "host:inner"},
+				{Name: "inner", Address: "10.0.0.2", Jump: "host:bastion"},
+				{Name: "bastion", Address: "bastion.example.test"},
+			},
+		},
+		{
+			file: "skips.conf",
+			hosts: []hostView{
+				{Name: "web", Address: "web.example.test"},
+				{Name: "api", Address: "api"}, // no HostName: alias is the address
+				{Name: "svc", Address: "10.0.0.7"},
+			},
+			warns: []wantWarn{
+				{2, "User"}, {3, "Include"}, {5, "Host *"}, {7, "*.internal"}, {9, "a b"},
+				{11, "Match"}, {15, "user@10.0.0.9:2222"}, {16, "ForwardAgent"}, {18, "ProxyCommand"},
+				{20, "a.example.test,b.example.test"}, {23, "ghost"}, {24, "already defined on line 13"},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.file, func(t *testing.T) {
+			res := importFile(t, tt.file)
+			if got := view(res.Hosts); !reflect.DeepEqual(got, tt.hosts) {
+				t.Errorf("hosts:\n got %+v\nwant %+v", got, tt.hosts)
+			}
+			if len(res.Groups) != 1 || res.Groups[0].Name != "Imported" {
+				t.Errorf("groups = %+v", res.Groups)
+			}
+			for _, h := range res.Hosts {
+				if h.GroupID == nil || *h.GroupID != res.Groups[0].ID {
+					t.Errorf("host %s not in imported group", h.Name)
+				}
+			}
+			if len(res.Identities) != tt.ids {
+				t.Errorf("identities = %+v, want %d", res.Identities, tt.ids)
+			}
+			if len(res.Warnings) != len(tt.warns) {
+				t.Fatalf("warnings:\n got %+v\nwant %+v", res.Warnings, tt.warns)
+			}
+			for i, w := range tt.warns {
+				if g := res.Warnings[i]; g.Line != w.line || !strings.Contains(g.Msg, w.has) {
+					t.Errorf("warning %d = %+v, want line %d containing %q", i, g, w.line, w.has)
+				}
+			}
+		})
+	}
+}
+
+func TestImportedJumpChainResolves(t *testing.T) {
+	res := importFile(t, "jump.conf")
+	c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
+	for _, h := range res.Hosts {
+		c.Hosts[h.ID] = h
+	}
+	for _, g := range res.Groups {
+		c.Groups[g.ID] = g
+	}
+	cfg, err := core.Resolve(c, "host:app", core.Defaults{User: "me", Port: 22})
+	if err != nil {
+		t.Fatalf("Resolve: %v", err)
+	}
+	var chain []string
+	for _, j := range cfg.JumpChain {
+		chain = append(chain, j.Address)
+	}
+	if want := []string{"bastion.example.test", "10.0.0.2"}; !reflect.DeepEqual(chain, want) {
+		t.Errorf("chain = %v, want %v", chain, want)
+	}
+}
+
+func TestImportSSHConfigMalformed(t *testing.T) {
+	tests := []struct {
+		name, in, want string
+	}{
+		{"port not a number", "Host a\n  Port abc\n", "line 2"},
+		{"port out of range", "Host a\n  Port 70000\n", "line 2"},
+		{"keyword without value", "Host a\n\n  User\n", "line 3"},
+		{"host without alias", "Host\n", "line 1"},
+		{"unterminated quote", "Host a\n  IdentityFile \"/fake/keys/x\n", "line 2"},
+		{"missing keyword", "= value\n", "line 1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := ImportSSHConfig(strings.NewReader(tt.in), "Imported")
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("err = %v, want mention of %q", err, tt.want)
+			}
+		})
+	}
+	if _, err := ImportSSHConfig(strings.NewReader(""), ""); err == nil {
+		t.Error("empty group name: want error")
+	}
+}
+
+func TestSplit(t *testing.T) {
+	tests := []struct {
+		line, kw string
+		args     []string
+	}{
+		{"", "", nil},
+		{"   # comment", "", nil},
+		{"HostName web.example.test", "HostName", []string{"web.example.test"}},
+		{"HostName=web.example.test", "HostName", []string{"web.example.test"}},
+		{"\tPort = 22  ", "Port", []string{"22"}},
+		{`IdentityFile "/fake/keys/with space"`, "IdentityFile", []string{"/fake/keys/with space"}},
+		{"ProxyCommand ssh -W %h:%p x # trailing", "ProxyCommand", []string{"ssh", "-W", "%h:%p", "x"}},
+	}
+	for _, tt := range tests {
+		kw, args, err := split(tt.line)
+		if err != nil || kw != tt.kw || !reflect.DeepEqual(args, tt.args) {
+			t.Errorf("split(%q) = %q, %q, %v; want %q, %q", tt.line, kw, args, err, tt.kw, tt.args)
+		}
+	}
+}
+
+func FuzzImportSSHConfig(f *testing.F) {
+	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "skips.conf"} {
+		b, err := fs.ReadFile(fixtures, name)
+		if err != nil {
+			f.Fatal(err)
+		}
+		f.Add(string(b))
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		res, err := ImportSSHConfig(strings.NewReader(in), "Imported")
+		if err != nil {
+			return
+		}
+		for _, h := range res.Hosts {
+			if h.Address == "" || h.Name == "" {
+				t.Errorf("host with empty name or address: %+v", h)
+			}
+		}
+		for _, w := range res.Warnings {
+			if w.Line < 1 {
+				t.Errorf("warning without line: %+v", w)
+			}
+		}
+	})
+}
+
+func BenchmarkImportSSHConfig(b *testing.B) {
+	var sb strings.Builder
+	for i := range 1000 {
+		fmt.Fprintf(&sb, "Host h%d\n  HostName 10.0.%d.%d\n  User deploy\n  Port 22\n  IdentityFile /fake/keys/k%d\n  ProxyJump h0\n\n",
+			i, i/256, i%256, i%10)
+	}
+	in := sb.String()
+	b.SetBytes(int64(len(in)))
+	for b.Loop() {
+		if _, err := ImportSSHConfig(strings.NewReader(in), "Imported"); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
