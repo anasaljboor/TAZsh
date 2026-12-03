@@ -1,0 +1,41 @@
+# Binaries
+/tazsh
+/bin/
+/dist/
+/build/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Go workspace
+go.work
+go.work.sum
+
+# CodeGraph index
+.codegraph/
+
+# Security audit output (never commit)
+security-audit/
+audit-output/
+
+# Local data and secrets (never commit)
+*.db
+*.db-journal
+*.age
+.env
+.env.*
+!.env.example
+
+# Wails / frontend
+gui/frontend/node_modules/
+gui/frontend/dist/
+
+# Editors / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Claude Code local settings
+.claude/settings.local.json
