@@ -93,6 +93,16 @@ func TestImportSSHConfig(t *testing.T) {
 			},
 		},
 		{
+			file: "jump_loop.conf", // loops are dropped with a warning; d jumps through c, which no longer jumps
+			hosts: []hostView{
+				{Name: "a", Address: "10.0.0.1"},
+				{Name: "b", Address: "10.0.0.2"},
+				{Name: "c", Address: "10.0.0.3"},
+				{Name: "d", Address: "10.0.0.4", Jump: "host:c"},
+			},
+			warns: []wantWarn{{3, "loop"}, {6, "loop"}, {9, "loop"}},
+		},
+		{
 			file: "skips.conf",
 			hosts: []hostView{
 				{Name: "web", Address: "web.example.test"},
@@ -157,6 +167,26 @@ func TestImportedJumpChainResolves(t *testing.T) {
 	}
 }
 
+func TestImportDropsTooDeepJumpChain(t *testing.T) {
+	var sb strings.Builder
+	for i := range 7 { // h0 -> h1 -> ... -> h6: six hops from h0, one too many
+		fmt.Fprintf(&sb, "Host h%d\n  HostName 10.0.0.%d\n", i, i+1)
+		if i < 6 {
+			fmt.Fprintf(&sb, "  ProxyJump h%d\n", i+1)
+		}
+	}
+	res, err := ImportSSHConfig(strings.NewReader(sb.String()), "Imported")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Hosts[0].Settings.JumpHostID != nil || res.Hosts[1].Settings.JumpHostID == nil {
+		t.Errorf("want only h0's jump dropped: %+v", view(res.Hosts))
+	}
+	if len(res.Warnings) != 1 || res.Warnings[0].Line != 3 || !strings.Contains(res.Warnings[0].Msg, "depth") {
+		t.Errorf("warnings = %+v", res.Warnings)
+	}
+}
+
 func TestImportSSHConfigMalformed(t *testing.T) {
 	tests := []struct {
 		name, in, want string
@@ -167,6 +197,9 @@ func TestImportSSHConfigMalformed(t *testing.T) {
 		{"host without alias", "Host\n", "line 1"},
 		{"unterminated quote", "Host a\n  IdentityFile \"/fake/keys/x\n", "line 2"},
 		{"missing keyword", "= value\n", "line 1"},
+		{"empty user", "Host a\n  User \"\"\n", "line 2"},
+		{"empty identity file", "Host a\n  IdentityFile \"\"\n", "line 2"},
+		{"line too long", "Host a\n  User " + strings.Repeat("x", 70000) + "\n", "line 2"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -203,7 +236,7 @@ func TestSplit(t *testing.T) {
 }
 
 func FuzzImportSSHConfig(f *testing.F) {
-	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "skips.conf"} {
+	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf"} {
 		b, err := fs.ReadFile(fixtures, name)
 		if err != nil {
 			f.Fatal(err)

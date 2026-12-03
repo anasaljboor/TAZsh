@@ -60,7 +60,8 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 	)
 
 	sc := bufio.NewScanner(r)
-	for n := 1; sc.Scan(); n++ {
+	n := 1
+	for ; sc.Scan(); n++ {
 		kw, args, err := split(sc.Text())
 		if err != nil {
 			return nil, fmt.Errorf("import ssh config: line %d: %w", n, err)
@@ -118,11 +119,11 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		}
 
 		h, v := &res.Hosts[cur], args[0]
+		if v == "" {
+			return nil, fmt.Errorf("import ssh config: line %d: empty %s", n, kw)
+		}
 		switch key {
 		case "hostname":
-			if v == "" {
-				return nil, fmt.Errorf("import ssh config: line %d: empty HostName", n)
-			}
 			if strings.Contains(v, "%") {
 				// ponytail: %-tokens are not expanded; upgrade if users import configs that rely on them.
 				warn(n, "Host %s: HostName %s: %%-tokens are not expanded", h.Name, v)
@@ -165,7 +166,7 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("import ssh config: %w", err)
+		return nil, fmt.Errorf("import ssh config: line %d: %w", n, err)
 	}
 
 	// Jumps are linked last, so a host may jump through one defined further down.
@@ -178,8 +179,61 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		id := hostID(j.alias)
 		h.Settings.JumpHostID = &id
 	}
+	dropJumpLoops(res, jumps, warn)
 	sort.SliceStable(res.Warnings, func(i, k int) bool { return res.Warnings[i].Line < res.Warnings[k].Line })
 	return res, nil
+}
+
+// dropJumpLoops removes linked jumps that could never resolve, each with a warning:
+// first every jump on a loop (a -> b -> a), then jumps whose chain core.Resolve rejects
+// as too deep. Hosts that merely jump through a loop keep their jump once the loop is cut.
+func dropJumpLoops(res *ImportResult, jumps []pendingJump, warn func(int, string, ...any)) {
+	next := map[string]string{} // host ID -> jump host ID
+	for _, h := range res.Hosts {
+		if h.Settings.JumpHostID != nil {
+			next[h.ID] = *h.Settings.JumpHostID
+		}
+	}
+	onLoop := func(id string) bool {
+		for cur, i := next[id], 0; cur != "" && i < len(next); cur, i = next[cur], i+1 {
+			if cur == id {
+				return true
+			}
+		}
+		return false
+	}
+	var loops []pendingJump
+	for _, j := range jumps {
+		if h := res.Hosts[j.host]; h.Settings.JumpHostID != nil && onLoop(h.ID) {
+			warn(j.line, "Host %s: ProxyJump %s: jump loop, not imported", h.Name, j.alias)
+			loops = append(loops, j)
+		}
+	}
+	for _, j := range loops { // cut after the scan, so every host on a loop is reported
+		res.Hosts[j.host].Settings.JumpHostID = nil
+	}
+
+	c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
+	for _, h := range res.Hosts {
+		c.Hosts[h.ID] = h
+	}
+	for _, g := range res.Groups {
+		c.Groups[g.ID] = g
+	}
+	for _, id := range res.Identities {
+		c.Identities[id.ID] = id
+	}
+	for _, j := range jumps {
+		h := &res.Hosts[j.host]
+		if h.Settings.JumpHostID == nil {
+			continue
+		}
+		// Only depth can fail here: loops are gone, and every ID came from this import.
+		if _, err := core.Resolve(c, h.ID, core.Defaults{}); err != nil {
+			warn(j.line, "Host %s: ProxyJump %s: not imported: %v", h.Name, j.alias, err)
+			h.Settings.JumpHostID = nil
+		}
+	}
 }
 
 func hostID(alias string) string { return "host:" + alias }
