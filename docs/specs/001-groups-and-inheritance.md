@@ -1,7 +1,7 @@
 ---
 id: 001
 title: Groups, settings inheritance and ~/.ssh/config import
-status: ready
+status: done
 depends_on: []
 approved_dependencies: []
 ---
