@@ -90,6 +90,8 @@ Rules:
 3. **Env** has no default: if nothing sets it, it is `""`.
 4. **Jump hosts** are resolved recursively with the same rules, building `JumpChain`.
    A jump host may itself have a jump host (bastion → inner bastion → target).
+   A host ignores an **inherited** jump host that is itself (a bastion inside the group it serves);
+   set directly on the host, a jump to itself is still a cycle error. (Decided 2026-12-03.)
 5. **Errors** (wrapped, with the IDs involved):
    - unknown host, group, identity or jump host ID
    - group parent cycle (A → B → A) or group depth > 10

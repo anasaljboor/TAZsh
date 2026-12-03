@@ -173,6 +173,30 @@ func TestResolveGroupJumpHostSharedByMembers(t *testing.T) {
 	eq(t, a.Sources.JumpHost, "group:g")
 }
 
+func TestResolveBastionInsideItsJumpGroup(t *testing.T) {
+	c := catalog(
+		[]Host{
+			{ID: "bastion", Address: "10.0.0.9", GroupID: ptr("g")},
+			{ID: "a", Address: "10.0.0.1", GroupID: ptr("g")},
+		},
+		[]Group{{ID: "g", Settings: Settings{JumpHostID: ptr("bastion")}}},
+		nil,
+	)
+	b, err := Resolve(c, "bastion", defaults)
+	if err != nil {
+		t.Fatalf("Resolve bastion: %v", err)
+	}
+	eq(t, len(b.JumpChain), 0)
+	eq(t, b.Sources.JumpHost, "default")
+	a, err := Resolve(c, "a", defaults)
+	if err != nil {
+		t.Fatalf("Resolve a: %v", err)
+	}
+	if len(a.JumpChain) != 1 || a.JumpChain[0].HostID != "bastion" {
+		t.Errorf("a chain = %+v", a.JumpChain)
+	}
+}
+
 func TestResolveErrors(t *testing.T) {
 	deep := make([]Group, 11)
 	for i := range deep {

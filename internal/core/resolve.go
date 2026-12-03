@@ -92,6 +92,9 @@ func resolve(c *Catalog, hostID string, d Defaults, path []string) (EffectiveCon
 	}
 
 	jumpID, src := pick(layers, func(s Settings) *string { return s.JumpHostID })
+	if jumpID != nil && *jumpID == hostID && src != "host" {
+		jumpID, src = nil, "default" // a bastion inside the group it serves does not jump through itself
+	}
 	cfg.Sources.JumpHost = src
 	if jumpID != nil {
 		path = append(slices.Clip(path), hostID)
