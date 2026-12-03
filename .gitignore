@@ -16,8 +16,8 @@ go.work.sum
 .codegraph/
 
 # Security audit output (never commit)
-security-audit/
-audit-output/
+/security-audit/
+/audit-output/
 
 # Local data and secrets (never commit)
 *.db
