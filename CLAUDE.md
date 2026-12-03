@@ -14,7 +14,7 @@ Go module: `github.com/anasaljboor/tazsh`. Binary: `tazsh`.
 - SSH: `golang.org/x/crypto/ssh` (+ `x/crypto/ssh/agent`, `x/crypto/ssh/knownhosts`)
 - SFTP: `github.com/pkg/sftp` (later)
 - Local shell: `github.com/creack/pty`
-- `~/.ssh/config` import: `github.com/kevinburke/ssh_config`
+- `~/.ssh/config` import: own stdlib parser in `internal/importer` (it must never read files; see docs/NOTES.md 2026-12-03)
 - Storage: SQLite via `modernc.org/sqlite` (pure Go)
 - Vault crypto: `filippo.io/age` or `x/crypto/nacl/secretbox` + `x/crypto/argon2`
 - TUI: `github.com/charmbracelet/bubbletea`, `bubbles`, `lipgloss`; tests with `teatest`

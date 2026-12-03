@@ -3,8 +3,7 @@ id: 001
 title: Groups, settings inheritance and ~/.ssh/config import
 status: ready
 depends_on: []
-approved_dependencies:
-  - github.com/kevinburke/ssh_config
+approved_dependencies: []
 ---
 
 # 001 — Groups, settings inheritance and ~/.ssh/config import
@@ -125,7 +124,7 @@ Mapping:
   - any keyword not listed above (one warning per keyword per host is enough)
 - Malformed config → return an error with the line number.
 
-Use `github.com/kevinburke/ssh_config` for parsing. Mark each deliberate skip with a `ponytail:` comment naming the upgrade path.
+Parse with a small stdlib line parser in `importer` (not `kevinburke/ssh_config`: it reads `Include` files from disk and fails on most `Match` blocks; see docs/NOTES.md, 2026-12-03). Mark each deliberate skip with a `ponytail:` comment naming the upgrade path.
 
 ## Tests that must pass
 
