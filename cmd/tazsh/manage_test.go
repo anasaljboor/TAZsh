@@ -240,3 +240,23 @@ func TestReadOnlyCommandsOnEmptyHome(t *testing.T) {
 		fails(t, 2, args...)
 	}
 }
+
+func TestPastedKeyNeverEchoed(t *testing.T) {
+	acme(t)
+	pasted := "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAASECRETSECRET\n-----END OPENSSH PRIVATE KEY-----"
+	for _, args := range [][]string{
+		{"identity", "add", "kx", "--key", pasted},
+		{"identity", "edit", "k", "--key", pasted},
+	} {
+		code, out, errOut := tazsh(t, "", args...)
+		if code != 2 {
+			t.Errorf("%s: exit %d, want 2", args[1], code)
+		}
+		if strings.Contains(out+errOut, "BEGIN") || strings.Contains(out+errOut, "SECRET") {
+			t.Errorf("%s: key material echoed:\n%s%s", args[1], out, errOut)
+		}
+	}
+	if strings.Contains(ok(t, "identity", "ls"), "kx") {
+		t.Error("identity with key material was saved")
+	}
+}

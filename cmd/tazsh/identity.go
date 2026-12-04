@@ -51,6 +51,9 @@ func identityAdd(args []string, stdout, stderr io.Writer) error {
 	if set["user"] && *user == "" {
 		return usagef("--user needs a value")
 	}
+	if err := checkKey(*key); err != nil {
+		return err
+	}
 	warnKey(stderr, *key)
 	return change(stdout, func(c *core.Catalog) (string, error) {
 		if err := nameFree(c, pos[0], ""); err != nil {
@@ -90,6 +93,9 @@ func identityEdit(args []string, stdout, stderr io.Writer) error {
 		return usagef("--key needs a value")
 	}
 	if set["key"] {
+		if err := checkKey(*key); err != nil {
+			return err
+		}
 		warnKey(stderr, *key)
 	}
 	return change(stdout, func(c *core.Catalog) (string, error) {
@@ -190,6 +196,15 @@ func nameFree(c *core.Catalog, name, self string) error {
 		if i.Name == name && id != self {
 			return fmt.Errorf("identity name %q is already used by %s", name, id)
 		}
+	}
+	return nil
+}
+
+// checkKey runs before anything prints the key: a pasted private key must
+// never be echoed, so the error says what is wrong without the value.
+func checkKey(key string) error {
+	if err := core.CheckKeyRef(key); err != nil {
+		return usagef("--key: %v; give the path to the key file", err)
 	}
 	return nil
 }

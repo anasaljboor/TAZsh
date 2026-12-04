@@ -69,12 +69,8 @@ func Validate(c *Catalog) error {
 		if ident.Name == "" {
 			add("identity %q: empty name", id)
 		}
-		// Never echo KeyRef: if this check fails it may hold a private key.
-		switch {
-		case strings.Contains(ident.KeyRef, "-----BEGIN"):
-			add("identity %q: KeyRef holds key material, only a path or reference is allowed", id)
-		case len(ident.KeyRef) > maxKeyRefLen:
-			add("identity %q: KeyRef longer than %d bytes", id, maxKeyRefLen)
+		if err := CheckKeyRef(ident.KeyRef); err != nil {
+			add("identity %q: %w", id, err)
 		}
 	}
 
@@ -156,6 +152,18 @@ func CheckTag(tag string) error {
 		return fmt.Errorf("tag %q contains a comma", tag)
 	case strings.ContainsFunc(tag, unicode.IsSpace):
 		return fmt.Errorf("tag %q contains whitespace", tag)
+	}
+	return nil
+}
+
+// CheckKeyRef rejects a KeyRef that holds key material instead of a path or
+// reference. Its errors never contain the value: it may be a private key.
+func CheckKeyRef(ref string) error {
+	switch {
+	case strings.Contains(ref, "-----BEGIN"):
+		return errors.New("KeyRef holds key material, only a path or reference is allowed")
+	case len(ref) > maxKeyRefLen:
+		return fmt.Errorf("KeyRef longer than %d bytes", maxKeyRefLen)
 	}
 	return nil
 }
