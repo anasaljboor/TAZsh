@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 
 	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/internal/sshx/sshxtest"
 )
 
 // keyFile writes a fresh ed25519 key (encrypted when passphrase is set) and its
@@ -51,12 +52,12 @@ func keyFile(t *testing.T, dir, name, passphrase string) (*core.Identity, ssh.Si
 
 func TestKeyFile(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "plain", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
 	out, err := login(t, ts, Auth{User: "deploy", Identity: id}, "echo hi; exit 0")
 	if err != nil || out != "hi\n" {
 		t.Fatalf("out %q, err %v", out, err)
 	}
-	if _, users, _ := ts.snapshot(); len(users) != 1 || users[0] != "deploy" {
+	if _, users, _ := ts.Snapshot(); len(users) != 1 || users[0] != "deploy" {
 		t.Errorf("users = %v", users)
 	}
 }
@@ -66,7 +67,7 @@ func TestKeyFileTildeExpanded(t *testing.T) {
 	t.Setenv("HOME", home)
 	id, s, _ := keyFile(t, home, "k", "")
 	id.KeyRef = "~/k"
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
 	if _, err := login(t, ts, Auth{User: "u", Identity: id}, "true"); err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +75,7 @@ func TestKeyFileTildeExpanded(t *testing.T) {
 
 func TestEncryptedKey(t *testing.T) {
 	id, s, pemBytes := keyFile(t, t.TempDir(), "enc", "right horse")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
 
 	p := &fakePrompter{interactive: true, answers: []string{"right horse"}}
 	if _, err := login(t, ts, Auth{User: "u", Identity: id, Prompter: p}, "true"); err != nil {
@@ -102,7 +103,7 @@ func TestEncryptedKey(t *testing.T) {
 }
 
 func TestMissingKeyFile(t *testing.T) {
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{ed25519Key(t).PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}})
 	id := &core.Identity{Name: "work", KeyRef: filepath.Join(t.TempDir(), "gone")}
 	_, err := login(t, ts, Auth{User: "u", Identity: id}, "true")
 	if err == nil || !strings.Contains(err.Error(), `identity "work"`) || !strings.Contains(err.Error(), id.KeyRef) {
@@ -115,7 +116,7 @@ func TestNotAKeyFile(t *testing.T) {
 	if err := os.WriteFile(path, []byte("hello secret-looking text"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{ed25519Key(t).PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}})
 	_, err := login(t, ts, Auth{User: "u", Identity: &core.Identity{Name: "n", KeyRef: path}}, "true")
 	if err == nil || !strings.Contains(err.Error(), "not a private key") || strings.Contains(err.Error(), "secret-looking") {
 		t.Errorf("err = %v", err)
@@ -183,7 +184,7 @@ func agentKey(t *testing.T) ssh.Signer {
 
 func TestAgentWithoutReadingKeyFile(t *testing.T) {
 	k := agentKey(t)
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{k.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{k.PublicKey()}})
 	// The identity's key file does not exist: reading it would fail the login.
 	id := &core.Identity{Name: "work", KeyRef: filepath.Join(t.TempDir(), "never-read")}
 	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: serveAgent(t, k)}, "true"); err != nil {
@@ -198,11 +199,11 @@ func TestAgentOffersIdentityKeyFirst(t *testing.T) {
 	if err := os.WriteFile(id.KeyRef+".pub", ssh.MarshalAuthorizedKey(mine.PublicKey()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{mine.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{mine.PublicKey()}})
 	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: serveAgent(t, other, mine)}, "true"); err != nil {
 		t.Fatal(err)
 	}
-	tried, _, _ := ts.snapshot()
+	tried, _, _ := ts.Snapshot()
 	if len(tried) != 1 || !bytes.Equal(tried[0], mine.PublicKey().Marshal()) {
 		t.Errorf("server saw %d keys, first is the identity's: %v", len(tried), len(tried) > 0 && bytes.Equal(tried[0], mine.PublicKey().Marshal()))
 	}
@@ -210,14 +211,14 @@ func TestAgentOffersIdentityKeyFirst(t *testing.T) {
 
 func TestDeadAgentSkipped(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
 	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: filepath.Join(t.TempDir(), "none.sock")}, "true"); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestPasswordFallback(t *testing.T) {
-	ts := newServer(t, serverOpts{password: "hunter2"})
+	ts := sshxtest.New(t, sshxtest.Options{Password: "hunter2"})
 	p := &fakePrompter{interactive: true, answers: []string{"nope", "hunter2"}}
 	if _, err := login(t, ts, Auth{User: "u", Host: "db-1", Prompter: p}, "true"); err != nil {
 		t.Fatal(err)
@@ -233,7 +234,7 @@ func TestPasswordFallback(t *testing.T) {
 }
 
 func TestKeyboardInteractive(t *testing.T) {
-	ts := newServer(t, serverOpts{keyboard: "424242"})
+	ts := sshxtest.New(t, sshxtest.Options{Keyboard: "424242"})
 	p := &fakePrompter{interactive: true, answers: []string{"424242"}}
 	if _, err := login(t, ts, Auth{User: "u", Prompter: p}, "true"); err != nil {
 		t.Fatal(err)
@@ -244,7 +245,7 @@ func TestKeyboardInteractive(t *testing.T) {
 }
 
 func TestThreePasswordTriesThenStop(t *testing.T) {
-	ts := newServer(t, serverOpts{password: "hunter2"})
+	ts := sshxtest.New(t, sshxtest.Options{Password: "hunter2"})
 	p := &fakePrompter{interactive: true, answers: []string{"a", "b", "c", "hunter2"}}
 	if _, err := login(t, ts, Auth{User: "u", Prompter: p}, "true"); err == nil || len(p.asked) != 3 {
 		t.Errorf("err %v, asked %d", err, len(p.asked))

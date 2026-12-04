@@ -2,7 +2,6 @@ package sshx
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -16,6 +15,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/anasaljboor/tazsh/internal/sshx/sshxtest"
 )
 
 // fakePrompter answers from a list and records every question.
@@ -38,19 +39,6 @@ func (p *fakePrompter) Prompt(msg string, _ bool) ([]byte, error) {
 	a := p.answers[0]
 	p.answers = p.answers[1:]
 	return []byte(a), nil
-}
-
-func ed25519Key(t *testing.T) ssh.Signer {
-	t.Helper()
-	_, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	s, err := ssh.NewSignerFromKey(priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return s
 }
 
 func rsaKey(t *testing.T) ssh.Signer {
@@ -89,7 +77,7 @@ var remote = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
 func TestUnknownHostTrustedWithYes(t *testing.T) {
 	p := &fakePrompter{interactive: true, answers: []string{"yes"}}
 	hk := hostKeys(t, p)
-	key := ed25519Key(t).PublicKey()
+	key := sshxtest.NewSigner(t).PublicKey()
 	if err := hk.Callback()("db.example.test:2222", remote, key); err != nil {
 		t.Fatalf("trust: %v", err)
 	}
@@ -124,7 +112,7 @@ func TestUnknownHostNotTrusted(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			hk := hostKeys(t, tt.p)
-			if err := hk.Callback()("db.example.test:22", remote, ed25519Key(t).PublicKey()); err == nil {
+			if err := hk.Callback()("db.example.test:22", remote, sshxtest.NewSigner(t).PublicKey()); err == nil {
 				t.Fatal("want error")
 			}
 			if _, err := os.Stat(hk.OwnFile); !errors.Is(err, fs.ErrNotExist) {
@@ -139,14 +127,14 @@ func TestUnknownHostNotTrusted(t *testing.T) {
 
 func TestNilPrompterNeverTrusts(t *testing.T) {
 	hk := hostKeys(t, nil)
-	if err := hk.Callback()("db.example.test:22", remote, ed25519Key(t).PublicKey()); err == nil ||
+	if err := hk.Callback()("db.example.test:22", remote, sshxtest.NewSigner(t).PublicKey()); err == nil ||
 		!strings.Contains(err.Error(), "connect once from a terminal") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestMismatchRefusedWithoutPrompt(t *testing.T) {
-	known, offered := ed25519Key(t).PublicKey(), ed25519Key(t).PublicKey()
+	known, offered := sshxtest.NewSigner(t).PublicKey(), sshxtest.NewSigner(t).PublicKey()
 	line := knownhosts.Line([]string{"db.example.test"}, known)
 
 	t.Run("user file", func(t *testing.T) {
@@ -187,7 +175,7 @@ func checkMismatch(t *testing.T, err error, offered ssh.PublicKey, fileLine stri
 }
 
 func TestRevokedRefused(t *testing.T) {
-	key := ed25519Key(t).PublicKey()
+	key := sshxtest.NewSigner(t).PublicKey()
 	hk := hostKeys(t, &fakePrompter{interactive: true, answers: []string{"yes"}},
 		"@revoked * "+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))))
 	if err := hk.Callback()("db.example.test:22", remote, key); err == nil || !strings.Contains(err.Error(), "revoked") {
@@ -196,7 +184,7 @@ func TestRevokedRefused(t *testing.T) {
 }
 
 func TestAlgorithms(t *testing.T) {
-	ed, rs := ed25519Key(t).PublicKey(), rsaKey(t).PublicKey()
+	ed, rs := sshxtest.NewSigner(t).PublicKey(), rsaKey(t).PublicKey()
 	hk := hostKeys(t, nil,
 		knownhosts.Line([]string{"ed.example.test"}, ed),
 		knownhosts.Line([]string{"[both.example.test]:2222"}, ed),
@@ -222,7 +210,7 @@ func TestRecordKeepsLinesApart(t *testing.T) {
 	if err := os.WriteFile(hk.OwnFile, []byte("# no final newline"), 0o644); err != nil { //nolint:gosec // loose on purpose: record must tighten it
 		t.Fatal(err)
 	}
-	if err := hk.Callback()("a.example.test:22", remote, ed25519Key(t).PublicKey()); err != nil {
+	if err := hk.Callback()("a.example.test:22", remote, sshxtest.NewSigner(t).PublicKey()); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(hk.OwnFile) //nolint:gosec // temp file

@@ -15,6 +15,7 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/internal/sshx/sshxtest"
 )
 
 // hop is the resolved config of a host served by ts.
@@ -29,8 +30,8 @@ func hop(t *testing.T, addr, hostID, user string, id *core.Identity) core.Effect
 }
 
 // knownLine records ts's host key for its address.
-func knownLine(ts *testServer, key ssh.PublicKey) string {
-	return knownhosts.Line([]string{knownhosts.Normalize(ts.addr)}, key)
+func knownLine(ts *sshxtest.Server, key ssh.PublicKey) string {
+	return knownhosts.Line([]string{knownhosts.Normalize(ts.Addr)}, key)
 }
 
 // silentListener accepts TCP connections and never says anything.
@@ -98,9 +99,9 @@ func run(t *testing.T, c *Client, cmd string) (string, int) {
 
 func TestDialDirect(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
-	hk := hostKeys(t, nil, knownLine(ts, ts.hostKey.PublicKey()))
-	c, err := Dial(context.Background(), hop(t, ts.addr, "h_db", "deploy", id), Options{HostKeys: hk})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
+	hk := hostKeys(t, nil, knownLine(ts, ts.HostKey.PublicKey()))
+	c, err := Dial(context.Background(), hop(t, ts.Addr, "h_db", "deploy", id), Options{HostKeys: hk})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +114,12 @@ func TestDialDirect(t *testing.T) {
 func TestDialJumpChain(t *testing.T) {
 	jid, js, _ := keyFile(t, t.TempDir(), "jump", "")
 	tid, tsig, _ := keyFile(t, t.TempDir(), "target", "")
-	jump := newServer(t, serverOpts{keys: []ssh.PublicKey{js.PublicKey()}, forward: true})
-	target := newServer(t, serverOpts{keys: []ssh.PublicKey{tsig.PublicKey()}})
-	hk := hostKeys(t, nil, knownLine(jump, jump.hostKey.PublicKey()), knownLine(target, target.hostKey.PublicKey()))
+	jump := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{js.PublicKey()}, Forward: true})
+	target := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{tsig.PublicKey()}})
+	hk := hostKeys(t, nil, knownLine(jump, jump.HostKey.PublicKey()), knownLine(target, target.HostKey.PublicKey()))
 
-	cfg := hop(t, target.addr, "h_db", "deploy", tid)
-	cfg.JumpChain = []core.EffectiveConfig{hop(t, jump.addr, "h_bastion", "jumper", jid)}
+	cfg := hop(t, target.Addr, "h_db", "deploy", tid)
+	cfg.JumpChain = []core.EffectiveConfig{hop(t, jump.Addr, "h_bastion", "jumper", jid)}
 	names := map[string]string{"h_db": "acme / prod / db-1", "h_bastion": "acme / bastion"}
 	c, err := Dial(context.Background(), cfg, Options{HostKeys: hk, Name: func(id string) string { return names[id] }})
 	if err != nil {
@@ -128,34 +129,34 @@ func TestDialJumpChain(t *testing.T) {
 		t.Errorf("out %q", out)
 	}
 	_ = c.Close()
-	if _, users, _ := jump.snapshot(); len(users) != 1 || users[0] != "jumper" {
+	if _, users, _ := jump.Snapshot(); len(users) != 1 || users[0] != "jumper" {
 		t.Errorf("jump users = %v", users)
 	}
-	if _, users, _ := target.snapshot(); len(users) != 1 || users[0] != "deploy" {
+	if _, users, _ := target.Snapshot(); len(users) != 1 || users[0] != "deploy" {
 		t.Errorf("target users = %v", users)
 	}
 
 	// Hop 2 refuses the login: the error names hop 2.
 	cfg.Identity = jid
 	_, err = Dial(context.Background(), cfg, Options{HostKeys: hk, Name: func(id string) string { return names[id] }})
-	if err == nil || !strings.Contains(err.Error(), "target (acme / prod / db-1, "+target.addr+")") {
+	if err == nil || !strings.Contains(err.Error(), "target (acme / prod / db-1, "+target.Addr+")") {
 		t.Errorf("hop 2 error: %v", err)
 	}
 	// Hop 1's host key is unknown: the error names jump 1/1.
 	_, err = Dial(context.Background(), cfg, Options{HostKeys: hostKeys(t, nil), Name: func(id string) string { return names[id] }})
-	if err == nil || !strings.HasPrefix(err.Error(), "jump 1/1 (acme / bastion, "+jump.addr+"): handshake:") {
+	if err == nil || !strings.HasPrefix(err.Error(), "jump 1/1 (acme / bastion, "+jump.Addr+"): handshake:") {
 		t.Errorf("hop 1 error: %v", err)
 	}
 }
 
 func TestNoFalseMismatchWithSecondKeyType(t *testing.T) {
-	ed, rs := ed25519Key(t), rsaKey(t)
+	ed, rs := sshxtest.NewSigner(t), rsaKey(t)
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}, hostKeys: []ssh.Signer{rs, ed}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}, HostKeys: []ssh.Signer{rs, ed}})
 	for name, recorded := range map[string]ssh.PublicKey{"ed25519 on record": ed.PublicKey(), "rsa on record": rs.PublicKey()} {
 		t.Run(name, func(t *testing.T) {
 			hk := hostKeys(t, nil, knownLine(ts, recorded))
-			c, err := Dial(context.Background(), hop(t, ts.addr, "h", "u", id), Options{HostKeys: hk})
+			c, err := Dial(context.Background(), hop(t, ts.Addr, "h", "u", id), Options{HostKeys: hk})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -166,14 +167,14 @@ func TestNoFalseMismatchWithSecondKeyType(t *testing.T) {
 
 func TestDialHostKeyMismatchStops(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
 	p := &fakePrompter{interactive: true, answers: []string{"yes"}}
-	hk := hostKeys(t, p, knownLine(ts, ed25519Key(t).PublicKey()))
-	_, err := Dial(context.Background(), hop(t, ts.addr, "h", "u", id), Options{HostKeys: hk, Prompter: p})
+	hk := hostKeys(t, p, knownLine(ts, sshxtest.NewSigner(t).PublicKey()))
+	_, err := Dial(context.Background(), hop(t, ts.Addr, "h", "u", id), Options{HostKeys: hk, Prompter: p})
 	if err == nil || !strings.Contains(err.Error(), "MISMATCH") || len(p.asked) != 0 {
 		t.Errorf("err %v, asked %d", err, len(p.asked))
 	}
-	if _, users, _ := ts.snapshot(); len(users) != 0 {
+	if _, users, _ := ts.Snapshot(); len(users) != 0 {
 		t.Error("logged in despite the mismatch")
 	}
 }
@@ -181,12 +182,12 @@ func TestDialHostKeyMismatchStops(t *testing.T) {
 func TestDialContextCancel(t *testing.T) {
 	noLeaks(t)
 	jid, js, _ := keyFile(t, t.TempDir(), "jump", "")
-	jump := newServer(t, serverOpts{keys: []ssh.PublicKey{js.PublicKey()}, forward: true})
+	jump := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{js.PublicKey()}, Forward: true})
 	silent := silentListener(t)
-	hk := hostKeys(t, nil, knownLine(jump, jump.hostKey.PublicKey()))
+	hk := hostKeys(t, nil, knownLine(jump, jump.HostKey.PublicKey()))
 
 	cfg := hop(t, silent, "h_db", "u", nil)
-	cfg.JumpChain = []core.EffectiveConfig{hop(t, jump.addr, "h_bastion", "jumper", jid)}
+	cfg.JumpChain = []core.EffectiveConfig{hop(t, jump.Addr, "h_bastion", "jumper", jid)}
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(200*time.Millisecond, cancel)
 	start := time.Now()
@@ -209,10 +210,10 @@ func TestDialTimeout(t *testing.T) {
 }
 
 func TestPromptPausesTimeout(t *testing.T) {
-	ts := newServer(t, serverOpts{password: "pw"})
+	ts := sshxtest.New(t, sshxtest.Options{Password: "pw"})
 	p := &slowPrompter{fakePrompter{interactive: true, answers: []string{"yes", "pw"}}, 300 * time.Millisecond}
 	hk := hostKeys(t, p)
-	c, err := Dial(context.Background(), hop(t, ts.addr, "h", "u", nil),
+	c, err := Dial(context.Background(), hop(t, ts.Addr, "h", "u", nil),
 		Options{HostKeys: hk, Prompter: p, Timeout: 200 * time.Millisecond})
 	if err != nil {
 		t.Fatalf("slow answers timed out: %v", err)
@@ -234,13 +235,13 @@ func (p *slowPrompter) Prompt(msg string, secret bool) ([]byte, error) {
 func TestCloseLeavesNoGoroutines(t *testing.T) {
 	jid, js, _ := keyFile(t, t.TempDir(), "jump", "")
 	tid, tsig, _ := keyFile(t, t.TempDir(), "target", "")
-	jump := newServer(t, serverOpts{keys: []ssh.PublicKey{js.PublicKey()}, forward: true})
-	target := newServer(t, serverOpts{keys: []ssh.PublicKey{tsig.PublicKey()}})
-	hk := hostKeys(t, nil, knownLine(jump, jump.hostKey.PublicKey()), knownLine(target, target.hostKey.PublicKey()))
+	jump := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{js.PublicKey()}, Forward: true})
+	target := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{tsig.PublicKey()}})
+	hk := hostKeys(t, nil, knownLine(jump, jump.HostKey.PublicKey()), knownLine(target, target.HostKey.PublicKey()))
 	noLeaks(t)
 
-	cfg := hop(t, target.addr, "h_db", "deploy", tid)
-	cfg.JumpChain = []core.EffectiveConfig{hop(t, jump.addr, "h_bastion", "jumper", jid)}
+	cfg := hop(t, target.Addr, "h_db", "deploy", tid)
+	cfg.JumpChain = []core.EffectiveConfig{hop(t, jump.Addr, "h_bastion", "jumper", jid)}
 	c, err := Dial(context.Background(), cfg, Options{HostKeys: hk})
 	if err != nil {
 		t.Fatal(err)
@@ -256,9 +257,9 @@ func TestCloseLeavesNoGoroutines(t *testing.T) {
 
 func TestContextCancelAfterDialCloses(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
 	ctx, cancel := context.WithCancel(context.Background())
-	c, err := Dial(ctx, hop(t, ts.addr, "h", "u", id), Options{HostKeys: hostKeys(t, nil, knownLine(ts, ts.hostKey.PublicKey()))})
+	c, err := Dial(ctx, hop(t, ts.Addr, "h", "u", id), Options{HostKeys: hostKeys(t, nil, knownLine(ts, ts.HostKey.PublicKey()))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,14 +282,14 @@ func TestKeepAliveLost(t *testing.T) {
 	release := make(chan struct{})
 	defer close(release)
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}, requests: map[string]glider.RequestHandler{
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}, Requests: map[string]glider.RequestHandler{
 		"keepalive@openssh.com": func(glider.Context, *glider.Server, *ssh.Request) (bool, []byte) {
 			<-release // never answers while the test runs
 			return true, nil
 		},
 	}})
-	c, err := Dial(context.Background(), hop(t, ts.addr, "h", "u", id),
-		Options{HostKeys: hostKeys(t, nil, knownLine(ts, ts.hostKey.PublicKey())), KeepAlive: 50 * time.Millisecond})
+	c, err := Dial(context.Background(), hop(t, ts.Addr, "h", "u", id),
+		Options{HostKeys: hostKeys(t, nil, knownLine(ts, ts.HostKey.PublicKey())), KeepAlive: 50 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,9 +301,9 @@ func TestKeepAliveLost(t *testing.T) {
 
 func TestKeepAliveAnswered(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
-	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
-	c, err := Dial(context.Background(), hop(t, ts.addr, "h", "u", id),
-		Options{HostKeys: hostKeys(t, nil, knownLine(ts, ts.hostKey.PublicKey())), KeepAlive: 20 * time.Millisecond})
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
+	c, err := Dial(context.Background(), hop(t, ts.Addr, "h", "u", id),
+		Options{HostKeys: hostKeys(t, nil, knownLine(ts, ts.HostKey.PublicKey())), KeepAlive: 20 * time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
