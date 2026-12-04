@@ -306,3 +306,30 @@ func TestForeignSchemaObjectsRefused(t *testing.T) {
 		})
 	}
 }
+
+func TestSharedOrRedirectedPathRefused(t *testing.T) {
+	t.Run("directory writable by others", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // deliberately shared: Open must refuse it
+			t.Fatal(err)
+		}
+		if _, err := Open(filepath.Join(dir, "tazsh.db")); err == nil || !strings.Contains(err.Error(), "writable by other users") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("database is a symlink", func(t *testing.T) {
+		dir, other := t.TempDir(), filepath.Join(t.TempDir(), "other.sqlite")
+		if err := os.WriteFile(other, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(other, filepath.Join(dir, "tazsh.db")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Open(filepath.Join(dir, "tazsh.db")); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("err = %v", err)
+		}
+		if fi, _ := os.Stat(other); fi.Size() != 0 {
+			t.Error("the symlink target was written")
+		}
+	})
+}
