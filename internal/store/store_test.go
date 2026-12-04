@@ -1,0 +1,211 @@
+package store
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/anasaljboor/tazsh/internal/core"
+)
+
+func ptr[T any](v T) *T { return &v }
+
+var ctx = context.Background()
+
+// full returns a catalog that uses every Settings field both nil and set,
+// nested groups, tags and a jump host.
+func full() *core.Catalog {
+	all := core.Settings{User: ptr("ops"), Port: ptr(2222), IdentityID: ptr("i_1"), JumpHostID: ptr("h_bastion"), Env: ptr(core.Env("prod"))}
+	return &core.Catalog{
+		Identities: map[string]core.Identity{
+			"i_1": {ID: "i_1", Name: "deploy", Username: ptr("deploy"), KeyRef: "/fake/keys/deploy"},
+			"i_2": {ID: "i_2", Name: "plain", KeyRef: "/fake/keys/plain"},
+		},
+		Groups: map[string]core.Group{
+			"g_top": {ID: "g_top", Name: "Top"},
+			"g_mid": {ID: "g_mid", Name: "Mid", ParentID: ptr("g_top"), Settings: all},
+		},
+		Hosts: map[string]core.Host{
+			"h_bastion": {ID: "h_bastion", Name: "bastion", Address: "bastion.example.test"},
+			"h_web": {ID: "h_web", Name: "web", Address: "10.0.0.1", GroupID: ptr("g_mid"),
+				Tags: []string{"web", "edge"}, Settings: core.Settings{User: ptr("www"), Port: ptr(22),
+					IdentityID: ptr("i_2"), JumpHostID: ptr("h_bastion"), Env: ptr(core.Env("staging"))}},
+		},
+	}
+}
+
+var defaults = core.Defaults{User: "me", Port: 22}
+
+func open(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "tazsh.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	return s, path
+}
+
+func TestFreshDatabase(t *testing.T) {
+	s, _ := open(t)
+	var v int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	if v != 1 {
+		t.Errorf("user_version = %d, want 1", v)
+	}
+	c, d, rev, err := s.Load(ctx)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(c.Hosts)+len(c.Groups)+len(c.Identities) != 0 || d != (core.Defaults{}) || rev != 0 {
+		t.Errorf("fresh load = %+v %+v %d", c, d, rev)
+	}
+}
+
+func TestRoundTrip(t *testing.T) {
+	s, _ := open(t)
+	rev, err := s.Save(ctx, full(), defaults, 0)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	c, d, got, err := s.Load(ctx)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !reflect.DeepEqual(c, full()) {
+		t.Errorf("catalog round-trip:\n got %+v\nwant %+v", c, full())
+	}
+	if d != defaults || got != rev || rev != 1 {
+		t.Errorf("defaults %+v rev %d (saved %d)", d, got, rev)
+	}
+}
+
+func TestSaveInvalidLeavesDatabase(t *testing.T) {
+	s, _ := open(t)
+	if _, err := s.Save(ctx, full(), defaults, 0); err != nil {
+		t.Fatal(err)
+	}
+	bad := full()
+	h := bad.Hosts["h_web"]
+	h.Settings.IdentityID = ptr("i_ghost")
+	bad.Hosts["h_web"] = h
+	if _, err := s.Save(ctx, bad, defaults, 1); err == nil || !strings.Contains(err.Error(), "i_ghost") {
+		t.Fatalf("Save invalid: err = %v", err)
+	}
+	c, _, rev, err := s.Load(ctx)
+	if err != nil || rev != 1 || !reflect.DeepEqual(c, full()) {
+		t.Errorf("database changed: rev %d err %v", rev, err)
+	}
+}
+
+func TestSaveConflict(t *testing.T) {
+	s, _ := open(t)
+	c1, d1, r1, err1 := s.Load(ctx)
+	c2, d2, r2, err2 := s.Load(ctx)
+	if err1 != nil || err2 != nil {
+		t.Fatal(err1, err2)
+	}
+	c1.Groups["g_a"] = core.Group{ID: "g_a", Name: "A"}
+	if _, err := s.Save(ctx, c1, d1, r1); err != nil {
+		t.Fatalf("first Save: %v", err)
+	}
+	c2.Groups["g_b"] = core.Group{ID: "g_b", Name: "B"}
+	if _, err := s.Save(ctx, c2, d2, r2); !errors.Is(err, ErrConflict) {
+		t.Errorf("second Save: err = %v, want ErrConflict", err)
+	}
+}
+
+func TestPermissions(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "tazsh")
+	path := filepath.Join(dir, "tazsh.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	for p, want := range map[string]os.FileMode{dir: 0o700, path: 0o600} {
+		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
+			t.Errorf("%s: mode %v err %v, want %v", p, fi.Mode().Perm(), err, want)
+		}
+	}
+
+	loose := filepath.Join(t.TempDir(), "loose.db")
+	if err := os.WriteFile(loose, nil, 0o644); err != nil { //nolint:gosec // deliberately loose: Open must tighten it
+		t.Fatal(err)
+	}
+	s, err = Open(loose)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if fi, _ := os.Stat(loose); fi.Mode().Perm() != 0o600 {
+		t.Errorf("loose file not tightened: %v", fi.Mode().Perm())
+	}
+}
+
+func TestNewerSchemaUntouched(t *testing.T) {
+	s, path := open(t)
+	if _, err := s.db.ExecContext(ctx, "PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	before := mustRead(t, path)
+	if _, err := Open(path); !errors.Is(err, ErrNewerSchema) {
+		t.Fatalf("Open: err = %v, want ErrNewerSchema", err)
+	}
+	if !bytes.Equal(before, mustRead(t, path)) {
+		t.Error("file bytes changed")
+	}
+}
+
+func TestGarbageFileUntouched(t *testing.T) {
+	for name, content := range map[string]string{
+		"text":  "this is not a database, just some text that is long enough",
+		"short": "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "tazsh.db")
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Open(path)
+			if err == nil || !strings.Contains(err.Error(), path) {
+				t.Fatalf("err = %v, want one naming %s", err, path)
+			}
+			if got := string(mustRead(t, path)); got != content {
+				t.Errorf("file changed to %q", got)
+			}
+		})
+	}
+}
+
+func TestDefaultPath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("TAZSH_HOME", home)
+	got, err := DefaultPath()
+	if err != nil || got != filepath.Join(home, "tazsh.db") {
+		t.Errorf("DefaultPath = %q, %v", got, err)
+	}
+	t.Setenv("TAZSH_HOME", "")
+	got, err = DefaultPath()
+	if err != nil || !strings.HasSuffix(got, filepath.Join("tazsh", "tazsh.db")) {
+		t.Errorf("DefaultPath without TAZSH_HOME = %q, %v", got, err)
+	}
+}
+
+func mustRead(t *testing.T, path string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(path) //nolint:gosec // test reads a file it created in t.TempDir
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
