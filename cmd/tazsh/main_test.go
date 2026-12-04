@@ -75,19 +75,23 @@ func TestImportWarningsHaveLines(t *testing.T) {
 
 func TestImportThenLs(t *testing.T) {
 	h := home(t)
-	if code, _, errOut := tazsh(t, "", "import", "--group", "Lab", fixture); code != 0 {
+	code, out, errOut := tazsh(t, "", "import", "--group", "Lab", fixture)
+	if code != 0 {
 		t.Fatalf("import exit %d: %s", code, errOut)
+	}
+	if !strings.Contains(out, "+tags web: #edge #eu\n") {
+		t.Errorf("import report lacks the +tags line:\n%s", out)
 	}
 	markProd(t, filepath.Join(h, "tazsh.db"), "db")
 
-	code, out, errOut := tazsh(t, "", "ls")
+	code, out, errOut = tazsh(t, "", "ls")
 	if code != 0 {
 		t.Fatalf("ls exit %d: %s", code, errOut)
 	}
 	for _, want := range []string{
 		"Lab/\n",
 		"  db  postgres@10.0.0.2:5433  [PROD]  via bastion  #critical\n",
-		"  web  deploy@10.0.0.1:22  via bastion\n",
+		"  web  deploy@10.0.0.1:22  via bastion  #edge #eu\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ls output lacks %q:\n%s", want, out)

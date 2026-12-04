@@ -18,6 +18,7 @@ type MergeOptions struct {
 type MergeReport struct {
 	Added, Updated, Unchanged, Skipped []string
 	IdentitiesAdded, IdentitiesReused  []string
+	TagsAdded                          map[string][]string // host name -> tags the import added
 	Warnings                           []string
 }
 
@@ -26,8 +27,8 @@ type MergeReport struct {
 // opt.GroupName, so the imported groups themselves are not used.
 //
 // Hosts are matched by name inside that group. Only the fields an ssh config can
-// carry (Address, User, Port, IdentityID, JumpHostID) are compared and updated;
-// Env and Tags belong to the user and are never touched.
+// carry (Address, User, Port, IdentityID, JumpHostID) are compared and updated.
+// Tags are only ever added, never removed; Env belongs to the user and is never touched.
 func MergeImport(base *Catalog, _ []Group, hosts []Host, ids []Identity, opt MergeOptions) (*Catalog, MergeReport, error) {
 	var r MergeReport
 	if opt.GroupName == "" {
@@ -87,16 +88,23 @@ func MergeImport(base *Catalog, _ []Group, hosts []Host, ids []Identity, opt Mer
 		}
 		id := hostMap[h.ID]
 		old, found := c.Hosts[id]
+		var newTags []string // imported tags the host does not have yet
+		for _, tag := range h.Tags {
+			if !slices.Contains(old.Tags, tag) {
+				newTags = append(newTags, tag)
+			}
+		}
 		switch {
 		case !found:
 			gid := groupID
-			c.Hosts[id] = Host{ID: id, Name: h.Name, Address: h.Address, GroupID: &gid, Tags: h.Tags, Settings: s}
+			c.Hosts[id] = Host{ID: id, Name: h.Name, Address: h.Address, GroupID: &gid, Tags: newTags, Settings: s}
 			r.Added = append(r.Added, h.Name)
+			r.addTags(h.Name, newTags)
 		case len(existing[h.Name]) > 1:
 			r.Skipped = append(r.Skipped, h.Name)
 			r.Warnings = append(r.Warnings, fmt.Sprintf("%d hosts named %q in group %q; none was changed", len(existing[h.Name]), h.Name, opt.GroupName))
 		case old.Address == h.Address && same(old.Settings.User, s.User) && same(old.Settings.Port, s.Port) &&
-			same(old.Settings.IdentityID, s.IdentityID) && same(old.Settings.JumpHostID, s.JumpHostID):
+			same(old.Settings.IdentityID, s.IdentityID) && same(old.Settings.JumpHostID, s.JumpHostID) && len(newTags) == 0:
 			r.Unchanged = append(r.Unchanged, h.Name)
 		case !opt.Update:
 			r.Skipped = append(r.Skipped, h.Name)
@@ -104,8 +112,11 @@ func MergeImport(base *Catalog, _ []Group, hosts []Host, ids []Identity, opt Mer
 			old.Address = h.Address
 			old.Settings.User, old.Settings.Port = s.User, s.Port
 			old.Settings.IdentityID, old.Settings.JumpHostID = s.IdentityID, s.JumpHostID
+			// ponytail: tags are only added; upgrade by remembering which tags came from the file, so removed ones can go.
+			old.Tags = append(slices.Clip(old.Tags), newTags...) // Clip: never append into base's array
 			c.Hosts[id] = old
 			r.Updated = append(r.Updated, h.Name)
+			r.addTags(h.Name, newTags)
 		}
 	}
 
@@ -113,6 +124,16 @@ func MergeImport(base *Catalog, _ []Group, hosts []Host, ids []Identity, opt Mer
 		return nil, MergeReport{}, fmt.Errorf("merge import: result is invalid: %w", err)
 	}
 	return c, r, nil
+}
+
+func (r *MergeReport) addTags(host string, tags []string) {
+	if len(tags) == 0 {
+		return
+	}
+	if r.TagsAdded == nil {
+		r.TagsAdded = map[string][]string{}
+	}
+	r.TagsAdded[host] = tags
 }
 
 // targetGroup returns the ID of the top-level group named name, creating it if there is none.

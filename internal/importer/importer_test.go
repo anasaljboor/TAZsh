@@ -16,6 +16,7 @@ type hostView struct {
 	Name, Address, User string
 	Port                int
 	Identity, Jump      string
+	Tags                string // comma-joined, in order
 }
 
 func view(hs []core.Host) []hostView {
@@ -28,7 +29,7 @@ func view(hs []core.Host) []hostView {
 	var out []hostView
 	for _, h := range hs {
 		v := hostView{Name: h.Name, Address: h.Address, User: deref(h.Settings.User),
-			Identity: deref(h.Settings.IdentityID), Jump: deref(h.Settings.JumpHostID)}
+			Identity: deref(h.Settings.IdentityID), Jump: deref(h.Settings.JumpHostID), Tags: strings.Join(h.Tags, ",")}
 		if h.Settings.Port != nil {
 			v.Port = *h.Settings.Port
 		}
@@ -90,6 +91,18 @@ func TestImportSSHConfig(t *testing.T) {
 				{Name: "app", Address: "10.0.0.3", Jump: "host:inner"},
 				{Name: "inner", Address: "10.0.0.2", Jump: "host:bastion"},
 				{Name: "bastion", Address: "bastion.example.test"},
+			},
+		},
+		{
+			file: "tags.conf",
+			hosts: []hostView{
+				{Name: "web-1", Address: "10.0.0.1", Tags: "prod,eu"}, // duplicate dropped, file order kept
+				{Name: "web-2", Address: "10.0.0.2"},                  // every Tag invalid, host still imported
+				{Name: "api", Address: "10.0.0.3", Tags: "spaced"},    // value trimmed
+			},
+			warns: []wantWarn{
+				{9, "one value"}, {10, "comma"}, {11, "empty"}, {12, "64"}, {13, "empty"},
+				{14, "Host *"}, // the block's own warning; its Tag adds none
 			},
 		},
 		{
@@ -236,7 +249,7 @@ func TestSplit(t *testing.T) {
 }
 
 func FuzzImportSSHConfig(f *testing.F) {
-	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf"} {
+	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf", "tags.conf"} {
 		b, err := fs.ReadFile(fixtures, name)
 		if err != nil {
 			f.Fatal(err)
@@ -251,6 +264,13 @@ func FuzzImportSSHConfig(f *testing.F) {
 		for _, h := range res.Hosts {
 			if h.Address == "" || h.Name == "" {
 				t.Errorf("host with empty name or address: %+v", h)
+			}
+		}
+		for _, h := range res.Hosts {
+			for _, tag := range h.Tags {
+				if tag == "" || len([]rune(tag)) > 64 || strings.ContainsAny(tag, ", \t") {
+					t.Errorf("invalid tag %q on %s", tag, h.Name)
+				}
 			}
 		}
 		for _, w := range res.Warnings {

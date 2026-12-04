@@ -10,6 +10,7 @@ import (
 // imp is one imported host in importer shape: temporary IDs, identity by KeyRef, jump by alias.
 type imp struct {
 	name, addr, user, key, jump string
+	tags                        []string
 }
 
 // importOf builds what importer.ImportSSHConfig would return for these hosts.
@@ -18,7 +19,7 @@ func importOf(hs ...imp) ([]Group, []Host, []Identity) {
 	var hosts []Host
 	var ids []Identity
 	for _, h := range hs {
-		host := Host{ID: "host:" + h.name, Name: h.name, Address: h.addr, GroupID: ptr(g.ID)}
+		host := Host{ID: "host:" + h.name, Name: h.name, Address: h.addr, GroupID: ptr(g.ID), Tags: h.tags}
 		if h.user != "" {
 			host.Settings.User = ptr(h.user)
 		}
@@ -240,5 +241,69 @@ func TestMergeErrors(t *testing.T) {
 	c, _, err := MergeImport(empty(), g, h, i, opt)
 	if err == nil || c != nil || !strings.Contains(err.Error(), "host:ghost") {
 		t.Errorf("unknown jump: catalog %v, err %v", c, err)
+	}
+}
+
+func TestMergeTags(t *testing.T) {
+	upd := MergeOptions{GroupName: "Imported", Update: true}
+	file := []imp{{name: "web", addr: "10.0.0.1", tags: []string{"prod", "eu"}}}
+	withTag := func(tags ...string) []imp { return []imp{{name: "web", addr: "10.0.0.1", tags: tags}} }
+
+	c1, r := merge(t, empty(), opt, file...)
+	if got := hostNamed(t, c1, "web").Tags; !reflect.DeepEqual(got, []string{"prod", "eu"}) {
+		t.Fatalf("added host tags = %v", got)
+	}
+	if !reflect.DeepEqual(r.TagsAdded, map[string][]string{"web": {"prod", "eu"}}) {
+		t.Errorf("TagsAdded on add = %v", r.TagsAdded)
+	}
+
+	// Re-import of the same file: unchanged, nothing duplicated.
+	c2, r := merge(t, c1, upd, file...)
+	if !reflect.DeepEqual(r.Unchanged, []string{"web"}) || len(r.TagsAdded) != 0 ||
+		!reflect.DeepEqual(hostNamed(t, c2, "web").Tags, []string{"prod", "eu"}) {
+		t.Errorf("same file again: report %+v tags %v", r, hostNamed(t, c2, "web").Tags)
+	}
+
+	// The user adds a tag in TAZsh; the unchanged file leaves it alone.
+	web := hostNamed(t, c1, "web")
+	web.Tags = []string{"prod", "eu", "mine"}
+	web.Settings.Env = ptr(Env("dev"))
+	c1.Hosts[web.ID] = web
+	c3, r := merge(t, c1, upd, file...)
+	if !reflect.DeepEqual(r.Unchanged, []string{"web"}) || !reflect.DeepEqual(hostNamed(t, c3, "web"), web) {
+		t.Errorf("user tag: report %+v host %+v", r, hostNamed(t, c3, "web"))
+	}
+
+	// The file gains a tag. Update=false: skipped and untouched.
+	more := withTag("prod", "eu", "new")
+	c4, r := merge(t, c1, opt, more...)
+	if !reflect.DeepEqual(r.Skipped, []string{"web"}) || !reflect.DeepEqual(hostNamed(t, c4, "web"), web) {
+		t.Errorf("new tag, no update: report %+v host %+v", r, hostNamed(t, c4, "web"))
+	}
+	// Update=true: appended after the user's tags, reported; Env untouched.
+	c5, r := merge(t, c1, upd, more...)
+	got := hostNamed(t, c5, "web")
+	if !reflect.DeepEqual(got.Tags, []string{"prod", "eu", "mine", "new"}) || *got.Settings.Env != "dev" {
+		t.Errorf("new tag, update: host %+v", got)
+	}
+	if !reflect.DeepEqual(r.Updated, []string{"web"}) || !reflect.DeepEqual(r.TagsAdded, map[string][]string{"web": {"new"}}) {
+		t.Errorf("new tag, update: report %+v", r)
+	}
+	if !reflect.DeepEqual(hostNamed(t, c1, "web").Tags, []string{"prod", "eu", "mine"}) {
+		t.Error("base tags changed")
+	}
+
+	// The file drops a tag it added earlier: it stays, and the host is unchanged.
+	c6, r := merge(t, c1, upd, withTag("prod")...)
+	if !reflect.DeepEqual(r.Unchanged, []string{"web"}) || !reflect.DeepEqual(hostNamed(t, c6, "web").Tags, []string{"prod", "eu", "mine"}) {
+		t.Errorf("dropped tag: report %+v tags %v", r, hostNamed(t, c6, "web").Tags)
+	}
+
+	// Tag prod never sets Env.
+	if env := hostNamed(t, c1, "web"); env.Settings.Env == nil || *env.Settings.Env != "dev" {
+		t.Errorf("env changed: %+v", env.Settings.Env)
+	}
+	if hostNamed(t, c2, "web").Settings.Env != nil {
+		t.Error("Tag prod set Env")
 	}
 }

@@ -1,7 +1,7 @@
 ---
 id: 003
 title: Import OpenSSH Tag as TAZsh tags
-status: ready
+status: done
 depends_on: [002]
 approved_dependencies: []
 ---

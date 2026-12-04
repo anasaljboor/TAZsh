@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/user"
@@ -185,6 +186,9 @@ func printReport(w io.Writer, r core.MergeReport) {
 		if len(line.items) > 0 {
 			fmt.Fprintf(w, "%s (%d): %s\n", line.label, len(line.items), strings.Join(line.items, ", "))
 		}
+	}
+	for _, host := range slices.Sorted(maps.Keys(r.TagsAdded)) {
+		fmt.Fprintf(w, "+tags %s: #%s\n", host, strings.Join(r.TagsAdded[host], " #"))
 	}
 	for _, msg := range r.Warnings {
 		fmt.Fprintln(w, "warning:", msg)
