@@ -45,7 +45,8 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 	if groupName == "" {
 		return nil, errors.New("import ssh config: empty group name")
 	}
-	// ponytail: IDs are derived from names; switch to store-generated IDs when imports merge into a catalog.
+	// IDs here (group:, host:, identity:) are temporary by design: core.MergeImport
+	// replaces every one with a core.NewID before anything is stored.
 	group := core.Group{ID: "group:" + groupName, Name: groupName}
 	res := &ImportResult{Groups: []core.Group{group}}
 	warn := func(line int, format string, a ...any) {
@@ -173,7 +174,7 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 			// ponytail: ProxyCommand is skipped (it runs a command); upgrade only with an explicit spec.
 			warn(n, "Host %s: ProxyCommand is not imported", h.Name)
 		default:
-			// ponytail: only HostName, Port, User, IdentityFile and ProxyJump map to the model; add keywords as the model grows.
+			// ponytail: only HostName, Port, User, IdentityFile, ProxyJump and Tag map to the model; add keywords as the model grows.
 			warn(n, "Host %s: %s is not imported", h.Name, kw)
 		}
 	}
