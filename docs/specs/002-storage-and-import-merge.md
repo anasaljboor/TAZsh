@@ -1,7 +1,7 @@
 ---
 id: 002
 title: Storage, import merge and a minimal CLI
-status: ready
+status: done
 depends_on: [001]
 approved_dependencies:
   - modernc.org/sqlite
