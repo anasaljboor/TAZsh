@@ -340,3 +340,58 @@ func TestThreePasswordTriesThenStop(t *testing.T) {
 		t.Errorf("err %v, asked %d", err, len(p.asked))
 	}
 }
+
+// A server that rejects every public key: agent key, then key file, then (when interactive) a password.
+func TestRejectedKeys(t *testing.T) {
+	newID := func(t *testing.T) (*core.Identity, []byte) {
+		id, _, pemBytes := keyFile(t, t.TempDir(), "id_ed25519", "")
+		// No .pub: the agent offers all its keys, like a key that is not installed on the server yet.
+		if err := os.Remove(id.KeyRef + ".pub"); err != nil {
+			t.Fatal(err)
+		}
+		return id, pemBytes
+	}
+
+	t.Run("non-interactive ends with a clean error", func(t *testing.T) {
+		ts := sshxtest.New(t, sshxtest.Options{Password: "hunter2"})
+		id, pemBytes := newID(t)
+		_, err := login(t, ts, Auth{User: "tazsh", Identity: id, AgentSocket: serveAgent(t, agentKey(t)), Prompter: &fakePrompter{}}, "true")
+		want := "authentication failed for tazsh (tried: ssh-agent, key " + id.KeyRef + " (identity id_ed25519))"
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("err = %v\nwant it to contain %q", err, want)
+		}
+		if tried, _, _ := ts.Snapshot(); len(tried) != 2 {
+			t.Errorf("server saw %d keys, want agent key + key file", len(tried))
+		}
+		for _, secret := range []string{"BEGIN", string(pemBytes[40:60])} {
+			if strings.Contains(err.Error(), secret) {
+				t.Errorf("error leaks key material: %v", err)
+			}
+		}
+	})
+
+	t.Run("interactive falls back to a password", func(t *testing.T) {
+		ts := sshxtest.New(t, sshxtest.Options{Password: "hunter2"})
+		id, _ := newID(t)
+		p := &fakePrompter{interactive: true, answers: []string{"hunter2"}}
+		if _, err := login(t, ts, Auth{User: "tazsh", Host: "h", Identity: id, AgentSocket: serveAgent(t, agentKey(t)), Prompter: p}, "true"); err != nil {
+			t.Fatal(err)
+		}
+		if len(p.asked) != 1 || p.asked[0] != "Password for tazsh@h: " {
+			t.Errorf("asked = %q", p.asked)
+		}
+	})
+}
+
+// sshd without PAM lists keyboard-interactive but fails it before asking anything:
+// x/crypto reports that as "unexpected message type 51 (expected 60)". It must not reach the user.
+func TestKeyboardFailsAtOnce(t *testing.T) {
+	ts := sshxtest.New(t, sshxtest.Options{KeyboardNoDevices: true})
+	id, _, _ := keyFile(t, t.TempDir(), "k", "")
+	p := &fakePrompter{interactive: true}
+	_, err := login(t, ts, Auth{User: "u", Identity: id, Prompter: p}, "true")
+	want := "authentication failed for u (tried: key " + id.KeyRef + " (identity k), keyboard-interactive)"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v\nwant it to contain %q", err, want)
+	}
+}

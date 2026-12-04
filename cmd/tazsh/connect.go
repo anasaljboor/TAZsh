@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -79,8 +80,8 @@ func cmdConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 	if h, err := os.UserHomeDir(); err == nil {
 		userKnown = filepath.Join(h, ".ssh", "known_hosts") // read only: TAZsh never writes to ~/.ssh
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer cancel()
+	ctx, stop := signalContext()
+	defer stop()
 	cl, err := sshx.Dial(ctx, cfg, sshx.Options{
 		HostKeys:    &sshx.HostKeys{UserFile: userKnown, OwnFile: filepath.Join(filepath.Dir(dbPath), "known_hosts"), Prompter: prompter},
 		Prompter:    prompter,
@@ -88,16 +89,56 @@ func cmdConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 		Name:        name,
 	})
 	if err != nil {
+		if s := interrupted(ctx); s != nil {
+			return s
+		}
 		return fmt.Errorf("connect %s: %w", name(id), err)
 	}
 	defer func() { _ = cl.Close() }()
 	code, err := cl.Run(ctx, remoteCommand(remote), *pty, sshx.IO{
 		Stdin: stdin, Stdout: stdout, Stderr: stderr, Term: in, TermType: os.Getenv("TERM"),
 	})
-	if code == 0 && err == nil {
+	switch {
+	case code == 0 && err == nil:
 		return nil
+	case interrupted(ctx) != nil:
+		return interrupted(ctx)
+	case errors.Is(err, sshx.ErrConnectionLost):
+		err = fmt.Errorf("connection to %s lost", name(id))
 	}
 	return &exitStatus{code: code, err: err}
+}
+
+// signalCause is the signal that cancelled the connect context.
+type signalCause struct{ sig syscall.Signal }
+
+func (s signalCause) Error() string { return "interrupted (" + sigNames[s.sig] + ")" }
+
+var sigNames = map[syscall.Signal]string{syscall.SIGINT: "SIGINT", syscall.SIGTERM: "SIGTERM", syscall.SIGHUP: "SIGHUP"}
+
+// signalContext is cancelled by SIGINT, SIGTERM or SIGHUP, with the signal as its cause
+// (signal.NotifyContext's cause is only text).
+func signalContext() (context.Context, func()) {
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	go func() {
+		select {
+		case s := <-ch:
+			cancel(signalCause{s.(syscall.Signal)}) //nolint:forcetypeassert // Notify only delivers the syscall signals above
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, func() { signal.Stop(ch); cancel(nil) }
+}
+
+// interrupted is the exit status for a signal that stopped the connect, like a shell's 128+N; nil if none did.
+func interrupted(ctx context.Context) *exitStatus {
+	var s signalCause
+	if !errors.As(context.Cause(ctx), &s) {
+		return nil
+	}
+	return &exitStatus{code: 128 + int(s.sig), err: s}
 }
 
 // remoteCommand sends one argument as written (so "ls | wc -l" works) and

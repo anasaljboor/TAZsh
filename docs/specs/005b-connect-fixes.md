@@ -1,7 +1,7 @@
 ---
 id: 005b
 title: Connect fixes from manual testing
-status: ready
+status: done
 depends_on: [005]
 approved_dependencies: []
 ---

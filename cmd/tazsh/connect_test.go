@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -255,5 +256,80 @@ func TestTrustHostKeyOnTerminal(t *testing.T) {
 	code, screen, _, _ = inPTY(t, nil, "connect", "db-1", "--", "echo again")
 	if code != 0 || strings.Contains(screen, "Trust this host key") {
 		t.Errorf("second connect: exit %d, screen %q", code, screen)
+	}
+}
+
+// Exit codes and messages, like ssh where scripts care (spec 005b).
+func TestConnectExitCodes(t *testing.T) {
+	closeConn := func(s glider.Session) {
+		_ = s.Context().Value(glider.ContextKeyConn).(*ssh.ServerConn).Close()
+	}
+	killed := func(s glider.Session) { // the test server cannot kill a command: say so like sshd would
+		_, _ = s.SendRequest("exit-signal", false, ssh.Marshal(struct {
+			Signal      string
+			CoreDumped  bool
+			Error, Lang string
+		}{Signal: "KILL"}))
+		_ = s.Close()
+	}
+	for _, tt := range []struct {
+		name  string
+		shell glider.Handler
+		args  []string
+		code  int
+		msg   string
+	}{
+		{"remote exit status", nil, []string{"--", "exit 7"}, 7, ""},
+		{"remote killed by a signal", killed, nil, 255, "tazsh: remote command killed by signal KILL\n"},
+		{"session lost", closeConn, nil, 255, "tazsh: connection to Prod / db-1 lost\n"},
+		// The remote shell's parent is this test process: it signals tazsh.
+		{"SIGTERM", nil, []string{"--", "kill -TERM $PPID; sleep 5"}, 143, "tazsh: interrupted (SIGTERM)\n"},
+		{"SIGHUP", nil, []string{"--", "kill -HUP $PPID; sleep 5"}, 129, "tazsh: interrupted (SIGHUP)\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			sshHost(t, tt.shell)
+			code, _, errOut := tazsh(t, "", append([]string{"connect", "db-1"}, tt.args...)...)
+			_, msg, _ := strings.Cut(errOut, "\n") // after the connecting line
+			if code != tt.code || msg != tt.msg {
+				t.Errorf("exit %d, stderr after connecting line %q; want %d, %q", code, msg, tt.code, tt.msg)
+			}
+		})
+	}
+}
+
+func TestSIGTERMRestoresTerminal(t *testing.T) {
+	sshHost(t, func(s glider.Session) {
+		_, _ = io.WriteString(s, "remote shell\r\n")
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+		<-s.Context().Done()
+	})
+	code, screen, before, after := inPTY(t, nil, "connect", "db-1")
+	if code != 143 || !strings.Contains(screen, "tazsh: interrupted (SIGTERM)") {
+		t.Errorf("exit %d, screen %q", code, screen)
+	}
+	if before != after {
+		t.Errorf("terminal state changed:\nbefore %s\nafter  %s", before, after)
+	}
+}
+
+func TestConnectAuthFailed(t *testing.T) {
+	sshHost(t, nil)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "id_other")
+	if err := os.WriteFile(other, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, "identity", "edit", "k", "--key", other)
+	errOut := fails(t, 1, "connect", "db-1", "--", "true")
+	want := "tazsh: connect Prod / db-1: target (Prod / db-1, "
+	if !strings.Contains(errOut, want) || !strings.Contains(errOut, "): authentication failed for deploy (tried: key "+other+" (identity k))\n") {
+		t.Errorf("stderr: %q", errOut)
 	}
 }
