@@ -56,7 +56,7 @@ func DefaultPath() (string, error)
 - **Migrations.** Embedded `.sql` files (`internal/store/migrations/0001_init.sql`, …) applied in order,
   version tracked with `PRAGMA user_version`. Forward only.
   Opening a database with a newer version than the code knows → `ErrNewerSchema`, do not touch it.
-- **Location.** `DefaultPath()` = `$TAZSH_HOME/tazsh.db` if set, else `os.UserConfigDir()/tazsh/tazsh.db`.
+- **Location.** `DefaultPath()` = `$TAZSH_HOME/tazsh.db` if set, else `os.UserConfigDir()/tazsh/tazsh.db`. The directory must be private: `Open` refuses one owned by another user or writable by group or others, and a database path that is not a regular file you own (decision 2026-12-04, #17).
   Create the directory `0700` and the file `0600`. If the file exists with looser permissions, tighten them and log nothing secret.
 - **No secrets.** The store only ever holds what `core` holds. No key bytes, no passwords. `Validate` enforces it.
 - **Errors.** A corrupt or non-SQLite file → clear error naming the path; never delete or overwrite it.

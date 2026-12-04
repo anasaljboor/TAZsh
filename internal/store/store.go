@@ -60,8 +60,8 @@ func Open(path string) (*Store, error) {
 	if strings.Contains(path, "?") {
 		return nil, fmt.Errorf("open %s: path must not contain '?'", path)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("open %s: %w", path, err)
+	if err := prepareDir(filepath.Dir(path)); err != nil {
+		return nil, err
 	}
 	if err := prepareFile(path); err != nil {
 		return nil, err
@@ -142,9 +142,31 @@ func schema(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	return m, rows.Err() //nolint:wrapcheck // the callers wrap with the path
 }
 
-// prepareFile creates the file 0600, checks that an existing one is SQLite,
-// and tightens looser permissions. It never writes file contents.
+// prepareDir creates the database directory 0700 and refuses one that another
+// user owns or can write: they could swap the database or its -wal and -shm files.
+func prepareDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dir, err)
+	}
+	if err := checkOwner(dir, fi); err != nil {
+		return err
+	}
+	if fi.Mode().Perm()&0o022 != 0 {
+		return fmt.Errorf("open %s: directory is writable by other users; run: chmod go-w %s", dir, dir)
+	}
+	return nil
+}
+
+// prepareFile creates the file 0600, checks that an existing one is a regular
+// file you own and is SQLite, and tightens looser permissions. It never writes file contents.
 func prepareFile(path string) error {
+	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("open %s: not a regular file (a symlink?); it was left untouched", path)
+	}
 	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|os.O_CREATE, 0o600)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
@@ -154,6 +176,9 @@ func prepareFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
+	if err := checkOwner(path, fi); err != nil {
+		return err
+	}
 	if fi.Size() > 0 {
 		header := make([]byte, 16)
 		if _, err := io.ReadFull(f, header); err != nil || !bytes.Equal(header, []byte("SQLite format 3\x00")) {
@@ -161,7 +186,7 @@ func prepareFile(path string) error {
 		}
 	}
 	if fi.Mode().Perm()&0o077 != 0 {
-		if err := os.Chmod(path, 0o600); err != nil {
+		if err := f.Chmod(0o600); err != nil {
 			return fmt.Errorf("open %s: tighten permissions: %w", path, err)
 		}
 	}
