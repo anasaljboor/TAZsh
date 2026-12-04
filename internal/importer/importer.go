@@ -174,7 +174,7 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 			// ponytail: ProxyCommand is skipped (it runs a command); upgrade only with an explicit spec.
 			warn(n, "Host %s: ProxyCommand is not imported", h.Name)
 		default:
-			// ponytail: only HostName, Port, User, IdentityFile and ProxyJump map to the model; add keywords as the model grows.
+			// ponytail: only HostName, Port, User, IdentityFile, ProxyJump and Tag map to the model; add keywords as the model grows.
 			warn(n, "Host %s: %s is not imported", h.Name, kw)
 		}
 	}
