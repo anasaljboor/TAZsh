@@ -93,10 +93,13 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 			if alias == "" {
 				return nil, fmt.Errorf("import ssh config: line %d: empty Host alias", n)
 			}
+			nameErr := core.CheckName(alias) // a name the catalog cannot hold is skipped, not fatal
 			switch {
 			case len(args) > 1 || strings.ContainsAny(alias, "*?!"):
 				// ponytail: pattern blocks are skipped; upgrade with the "Host * defaults" spec.
 				warn(n, "Host %s: patterns are not imported", strings.Join(args, " "))
+			case nameErr != nil:
+				warn(n, "Host %s: %v; block skipped", alias, nameErr)
 			case aliases[alias] > 0:
 				warn(n, "Host %s: already defined on line %d, block skipped", alias, aliases[alias])
 			default:

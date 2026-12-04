@@ -29,6 +29,16 @@ func TestValidate(t *testing.T) {
 		want   []string // substrings the error must contain; nil = valid
 	}{
 		{"valid catalog", func(*Catalog) {}, nil},
+		{"same names under different parents are fine", func(c *Catalog) {
+			c.Groups["other"] = Group{ID: "other", Name: "Other"}
+			c.Groups["oprod"] = Group{ID: "oprod", Name: "Prod", ParentID: ptr("other")}
+			c.Hosts["web2"] = Host{ID: "web2", Name: "web", Address: "10.0.0.2", GroupID: ptr("oprod")}
+			c.Hosts["web3"] = Host{ID: "web3", Name: "web", Address: "10.0.0.3"}
+			c.Identities["id2"] = Identity{ID: "id2", Name: "deploy key", KeyRef: "/fake/keys/id2"} // identity names may repeat
+		}, nil},
+		{"128-character name is fine", func(c *Catalog) {
+			c.Hosts["long"] = Host{ID: "long", Name: strings.Repeat("é", 128), Address: "x"}
+		}, nil},
 		{"missing identity, missing jump host and group cycle in one call", func(c *Catalog) {
 			h := c.Hosts["web"]
 			h.Settings.IdentityID = ptr("ghost-id")
@@ -76,6 +86,21 @@ func TestValidate(t *testing.T) {
 				c.Groups[g.ID] = g
 			}
 		}, []string{"depth"}},
+		{"same group name under one parent", func(c *Catalog) {
+			c.Groups["dup"] = Group{ID: "dup", Name: "Prod", ParentID: ptr("top")}
+		}, []string{"Prod", `"dup"`, `"prod"`}},
+		{"same top-level group name", func(c *Catalog) {
+			c.Groups["top2"] = Group{ID: "top2", Name: "Top"}
+		}, []string{`"top"`, `"top2"`}},
+		{"same host name in one group", func(c *Catalog) {
+			c.Hosts["web2"] = Host{ID: "web2", Name: "web", Address: "10.0.0.2", GroupID: ptr("prod")}
+		}, []string{`"web"`, `"web2"`}},
+		{"bad names", func(c *Catalog) {
+			c.Hosts["slash"] = Host{ID: "slash", Name: "a/b", Address: "x"}
+			c.Hosts["blank"] = Host{ID: "blank", Name: "   ", Address: "x"}
+			c.Hosts["long"] = Host{ID: "long", Name: strings.Repeat("é", 129), Address: "x"}
+			c.Groups["ctl"] = Group{ID: "ctl", Name: "a\x1bb"}
+		}, []string{`host "slash"`, `host "blank"`, `host "long"`, `group "ctl"`}},
 		{"jump cycle only Resolve can see", func(c *Catalog) {
 			b := c.Hosts["bastion"]
 			b.Settings.JumpHostID = ptr("web")
