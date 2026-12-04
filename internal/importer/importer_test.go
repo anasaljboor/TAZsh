@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -210,6 +211,10 @@ func TestImportSSHConfigMalformed(t *testing.T) {
 		{"host without alias", "Host\n", "line 1"},
 		{"unterminated quote", "Host a\n  IdentityFile \"/fake/keys/x\n", "line 2"},
 		{"missing keyword", "= value\n", "line 1"},
+		{"control character in tag", "Host a\n  Tag \"\x1b[2J\"\n", "line 2"},
+		{"control character in alias", "Host a\x1b[2J\n", "line 1"},
+		{"control character in hostname", "Host a\n  HostName \"10.0.0.1\x07\"\n", "line 2"},
+		{"control character in keyword", "Host a\n  Us\x1ber x\n", "line 2"},
 		{"empty user", "Host a\n  User \"\"\n", "line 2"},
 		{"empty identity file", "Host a\n  IdentityFile \"\"\n", "line 2"},
 		{"line too long", "Host a\n  User " + strings.Repeat("x", 70000) + "\n", "line 2"},
@@ -239,6 +244,8 @@ func TestSplit(t *testing.T) {
 		{"\tPort = 22  ", "Port", []string{"22"}},
 		{`IdentityFile "/fake/keys/with space"`, "IdentityFile", []string{"/fake/keys/with space"}},
 		{"ProxyCommand ssh -W %h:%p x # trailing", "ProxyCommand", []string{"ssh", "-W", "%h:%p", "x"}},
+		{"HostName web.example.test\r", "HostName", []string{"web.example.test"}}, // CRLF files
+		{"# comment with \x1b inside", "", nil},
 	}
 	for _, tt := range tests {
 		kw, args, err := split(tt.line)
@@ -266,7 +273,13 @@ func FuzzImportSSHConfig(f *testing.F) {
 				t.Errorf("host with empty name or address: %+v", h)
 			}
 		}
+		printable := func(v string) bool {
+			return !strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) })
+		}
 		for _, h := range res.Hosts {
+			if !printable(h.Name) || !printable(h.Address) {
+				t.Errorf("non-printable name or address: %q %q", h.Name, h.Address)
+			}
 			for _, tag := range h.Tags {
 				if tag == "" || len([]rune(tag)) > 64 || strings.ContainsAny(tag, ", \t") {
 					t.Errorf("invalid tag %q on %s", tag, h.Name)

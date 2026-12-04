@@ -266,7 +266,7 @@ func addTag(h *core.Host, args []string, line int, warn func(int, string, ...any
 	case utf8.RuneCountInString(tag) > maxTagLen:
 		warn(line, "Host %s: Tag longer than %d characters; not imported", h.Name, maxTagLen)
 	case strings.Contains(tag, ","):
-		warn(line, "Host %s: Tag %s contains a comma; not imported", h.Name, tag)
+		warn(line, "Host %s: Tag %q contains a comma; not imported", h.Name, tag)
 	case strings.ContainsFunc(tag, unicode.IsSpace):
 		warn(line, "Host %s: Tag %q contains whitespace; not imported", h.Name, tag)
 	case !slices.Contains(h.Tags, tag):
@@ -316,6 +316,13 @@ func split(line string) (kw string, args []string, err error) {
 			}
 			args = append(args, s[i:i+j])
 			i += j
+		}
+	}
+	// Values end up in the database and on the terminal (ls, warnings); a control
+	// character there could clear the screen or worse. Comments are never printed.
+	for _, v := range append([]string{kw}, args...) {
+		if strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return "", nil, fmt.Errorf("%q contains a control or other non-printable character", v)
 		}
 	}
 	return kw, args, nil
