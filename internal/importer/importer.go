@@ -14,7 +14,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -249,8 +248,6 @@ func dropJumpLoops(res *ImportResult, jumps []pendingJump, warn func(int, string
 	}
 }
 
-const maxTagLen = 64
-
 // addTag appends the value of a Tag line to h.Tags, once. An invalid value is
 // warned about and dropped; the host is still imported.
 func addTag(h *core.Host, args []string, line int, warn func(int, string, ...any)) {
@@ -263,16 +260,11 @@ func addTag(h *core.Host, args []string, line int, warn func(int, string, ...any
 	if len(args) == 1 {
 		tag = strings.TrimSpace(args[0])
 	}
-	switch {
-	case tag == "":
-		warn(line, "Host %s: empty Tag; not imported", h.Name)
-	case utf8.RuneCountInString(tag) > maxTagLen:
-		warn(line, "Host %s: Tag longer than %d characters; not imported", h.Name, maxTagLen)
-	case strings.Contains(tag, ","):
-		warn(line, "Host %s: Tag %q contains a comma; not imported", h.Name, tag)
-	case strings.ContainsFunc(tag, unicode.IsSpace):
-		warn(line, "Host %s: Tag %q contains whitespace; not imported", h.Name, tag)
-	case !slices.Contains(h.Tags, tag):
+	if err := core.CheckTag(tag); err != nil {
+		warn(line, "Host %s: %v; not imported", h.Name, err)
+		return
+	}
+	if !slices.Contains(h.Tags, tag) {
 		h.Tags = append(h.Tags, tag)
 	}
 }

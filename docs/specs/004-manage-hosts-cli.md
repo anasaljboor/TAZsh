@@ -1,7 +1,7 @@
 ---
 id: 004
 title: Manage hosts, groups and identities from the CLI
-status: ready
+status: done
 depends_on: [002]
 approved_dependencies: []
 ---

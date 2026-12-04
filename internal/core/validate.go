@@ -69,12 +69,8 @@ func Validate(c *Catalog) error {
 		if ident.Name == "" {
 			add("identity %q: empty name", id)
 		}
-		// Never echo KeyRef: if this check fails it may hold a private key.
-		switch {
-		case strings.Contains(ident.KeyRef, "-----BEGIN"):
-			add("identity %q: KeyRef holds key material, only a path or reference is allowed", id)
-		case len(ident.KeyRef) > maxKeyRefLen:
-			add("identity %q: KeyRef longer than %d bytes", id, maxKeyRefLen)
+		if err := CheckKeyRef(ident.KeyRef); err != nil {
+			add("identity %q: %w", id, err)
 		}
 	}
 
@@ -138,6 +134,36 @@ func CheckName(n string) error {
 		return fmt.Errorf("name %q contains '/'", n)
 	case strings.ContainsFunc(n, unicode.IsControl):
 		return fmt.Errorf("name %q contains a control character", n)
+	}
+	return nil
+}
+
+const maxTagLen = 64
+
+// CheckTag reports whether tag is a valid host tag: 1-64 characters, no whitespace, no comma.
+// The importer and the CLI share these rules.
+func CheckTag(tag string) error {
+	switch {
+	case tag == "":
+		return errors.New("empty tag")
+	case utf8.RuneCountInString(tag) > maxTagLen:
+		return fmt.Errorf("tag longer than %d characters", maxTagLen)
+	case strings.Contains(tag, ","):
+		return fmt.Errorf("tag %q contains a comma", tag)
+	case strings.ContainsFunc(tag, unicode.IsSpace):
+		return fmt.Errorf("tag %q contains whitespace", tag)
+	}
+	return nil
+}
+
+// CheckKeyRef rejects a KeyRef that holds key material instead of a path or
+// reference. Its errors never contain the value: it may be a private key.
+func CheckKeyRef(ref string) error {
+	switch {
+	case strings.Contains(ref, "-----BEGIN"):
+		return errors.New("KeyRef holds key material, only a path or reference is allowed")
+	case len(ref) > maxKeyRefLen:
+		return fmt.Errorf("KeyRef longer than %d bytes", maxKeyRefLen)
 	}
 	return nil
 }
