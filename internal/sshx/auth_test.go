@@ -1,0 +1,252 @@
+package sshx
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+
+	"github.com/anasaljboor/tazsh/internal/core"
+)
+
+// keyFile writes a fresh ed25519 key (encrypted when passphrase is set) and its
+// .pub next to it, and returns the identity, the signer and the PEM bytes.
+func keyFile(t *testing.T, dir, name, passphrase string) (*core.Identity, ssh.Signer, []byte) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var block *pem.Block
+	if passphrase == "" {
+		block, err = ssh.MarshalPrivateKey(priv, "")
+	} else {
+		block, err = ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte(passphrase))
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	pemBytes := pem.EncodeToMemory(block)
+	if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".pub", ssh.MarshalAuthorizedKey(s.PublicKey()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &core.Identity{ID: "i_" + name, Name: name, KeyRef: path}, s, pemBytes
+}
+
+func TestKeyFile(t *testing.T) {
+	id, s, _ := keyFile(t, t.TempDir(), "plain", "")
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	out, err := login(t, ts, Auth{User: "deploy", Identity: id}, "echo hi; exit 0")
+	if err != nil || out != "hi\n" {
+		t.Fatalf("out %q, err %v", out, err)
+	}
+	if _, users, _ := ts.snapshot(); len(users) != 1 || users[0] != "deploy" {
+		t.Errorf("users = %v", users)
+	}
+}
+
+func TestKeyFileTildeExpanded(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	id, s, _ := keyFile(t, home, "k", "")
+	id.KeyRef = "~/k"
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	if _, err := login(t, ts, Auth{User: "u", Identity: id}, "true"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEncryptedKey(t *testing.T) {
+	id, s, pemBytes := keyFile(t, t.TempDir(), "enc", "right horse")
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+
+	p := &fakePrompter{interactive: true, answers: []string{"right horse"}}
+	if _, err := login(t, ts, Auth{User: "u", Identity: id, Prompter: p}, "true"); err != nil {
+		t.Fatalf("right passphrase: %v", err)
+	}
+	if len(p.asked) != 1 || !strings.Contains(p.asked[0], "Passphrase for "+id.KeyRef) {
+		t.Errorf("asked = %q", p.asked)
+	}
+
+	p = &fakePrompter{interactive: true, answers: []string{"wrong1", "wrong2", "wrong3", "right horse"}}
+	_, err := login(t, ts, Auth{User: "u", Identity: id, Prompter: p}, "true")
+	if err == nil || !strings.Contains(err.Error(), "wrong passphrase") || len(p.asked) != 3 {
+		t.Fatalf("three wrong: err %v, asked %d", err, len(p.asked))
+	}
+	for _, secret := range []string{"wrong1", "BEGIN", string(pemBytes[40:60])} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error leaks %q: %v", secret, err)
+		}
+	}
+
+	_, err = login(t, ts, Auth{User: "u", Identity: id, Prompter: &fakePrompter{}}, "true")
+	if err == nil || !strings.Contains(err.Error(), "no terminal") {
+		t.Errorf("non-interactive: %v", err)
+	}
+}
+
+func TestMissingKeyFile(t *testing.T) {
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{ed25519Key(t).PublicKey()}})
+	id := &core.Identity{Name: "work", KeyRef: filepath.Join(t.TempDir(), "gone")}
+	_, err := login(t, ts, Auth{User: "u", Identity: id}, "true")
+	if err == nil || !strings.Contains(err.Error(), `identity "work"`) || !strings.Contains(err.Error(), id.KeyRef) {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestNotAKeyFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "notes")
+	if err := os.WriteFile(path, []byte("hello secret-looking text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{ed25519Key(t).PublicKey()}})
+	_, err := login(t, ts, Auth{User: "u", Identity: &core.Identity{Name: "n", KeyRef: path}}, "true")
+	if err == nil || !strings.Contains(err.Error(), "not a private key") || strings.Contains(err.Error(), "secret-looking") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// serveAgent serves keyring on a unix socket. The socket lives in a short
+// temp path: macOS limits socket paths to 104 bytes.
+func serveAgent(t *testing.T, keys ...ssh.Signer) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "a.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	ring := agent.NewKeyring()
+	for _, k := range keys {
+		if err := ring.Add(agent.AddedKey{PrivateKey: rawKey(t, k)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _ = agent.ServeAgent(ring, c); _ = c.Close() }()
+		}
+	}()
+	return sock
+}
+
+// rawKeys keeps the private key behind each test signer, for the agent keyring.
+var rawKeys = map[string]ed25519.PrivateKey{}
+
+func rawKey(t *testing.T, s ssh.Signer) ed25519.PrivateKey {
+	t.Helper()
+	k, ok := rawKeys[string(s.PublicKey().Marshal())]
+	if !ok {
+		t.Fatal("rawKey: signer not made by agentKey")
+	}
+	return k
+}
+
+func agentKey(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawKeys[string(s.PublicKey().Marshal())] = priv
+	return s
+}
+
+func TestAgentWithoutReadingKeyFile(t *testing.T) {
+	k := agentKey(t)
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{k.PublicKey()}})
+	// The identity's key file does not exist: reading it would fail the login.
+	id := &core.Identity{Name: "work", KeyRef: filepath.Join(t.TempDir(), "never-read")}
+	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: serveAgent(t, k)}, "true"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentOffersIdentityKeyFirst(t *testing.T) {
+	other, mine := agentKey(t), agentKey(t)
+	dir := t.TempDir()
+	id := &core.Identity{Name: "mine", KeyRef: filepath.Join(dir, "mine")}
+	if err := os.WriteFile(id.KeyRef+".pub", ssh.MarshalAuthorizedKey(mine.PublicKey()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{mine.PublicKey()}})
+	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: serveAgent(t, other, mine)}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	tried, _, _ := ts.snapshot()
+	if len(tried) != 1 || !bytes.Equal(tried[0], mine.PublicKey().Marshal()) {
+		t.Errorf("server saw %d keys, first is the identity's: %v", len(tried), len(tried) > 0 && bytes.Equal(tried[0], mine.PublicKey().Marshal()))
+	}
+}
+
+func TestDeadAgentSkipped(t *testing.T) {
+	id, s, _ := keyFile(t, t.TempDir(), "k", "")
+	ts := newServer(t, serverOpts{keys: []ssh.PublicKey{s.PublicKey()}})
+	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: filepath.Join(t.TempDir(), "none.sock")}, "true"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPasswordFallback(t *testing.T) {
+	ts := newServer(t, serverOpts{password: "hunter2"})
+	p := &fakePrompter{interactive: true, answers: []string{"nope", "hunter2"}}
+	if _, err := login(t, ts, Auth{User: "u", Host: "db-1", Prompter: p}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.asked) != 2 || p.asked[0] != "Password for u@db-1: " {
+		t.Errorf("asked = %q", p.asked)
+	}
+
+	p = &fakePrompter{}
+	if _, err := login(t, ts, Auth{User: "u", Prompter: p}, "true"); err == nil || len(p.asked) != 0 {
+		t.Errorf("non-interactive: err %v, asked %d", err, len(p.asked))
+	}
+}
+
+func TestKeyboardInteractive(t *testing.T) {
+	ts := newServer(t, serverOpts{keyboard: "424242"})
+	p := &fakePrompter{interactive: true, answers: []string{"424242"}}
+	if _, err := login(t, ts, Auth{User: "u", Prompter: p}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.asked) != 1 || p.asked[0] != "Code: " {
+		t.Errorf("asked = %q", p.asked)
+	}
+}
+
+func TestThreePasswordTriesThenStop(t *testing.T) {
+	ts := newServer(t, serverOpts{password: "hunter2"})
+	p := &fakePrompter{interactive: true, answers: []string{"a", "b", "c", "hunter2"}}
+	if _, err := login(t, ts, Auth{User: "u", Prompter: p}, "true"); err == nil || len(p.asked) != 3 {
+		t.Errorf("err %v, asked %d", err, len(p.asked))
+	}
+}
