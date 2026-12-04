@@ -7,9 +7,11 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/crypto/ssh"
 )
 
 const bastionAddr = "127.0.0.1:22220"
@@ -102,23 +105,22 @@ func catalog(t *testing.T) []string {
 	return e
 }
 
-// waitFor waits until the bastion's sshd sends its banner.
+// waitFor waits until the bastion's sshd sends a host key (max 30s): the container
+// healthcheck passes, and the port accepts, before sshd answers with its current keys.
 func waitFor(t *testing.T, addr string) {
 	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(30 * time.Second)
 	for {
-		c, err := net.DialTimeout("tcp", addr, time.Second)
-		if err == nil {
-			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
-			b := make([]byte, 4)
-			_, err = io.ReadFull(c, b)
-			_ = c.Close()
-			if err == nil && string(b) == "SSH-" {
-				return
-			}
+		out, _ := exec.Command("ssh-keyscan", "-T", "2", "-p", port, host).Output() // #nosec G204 -- fixed test address
+		if len(bytes.TrimSpace(out)) > 0 {
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("no sshd on %s: %v", addr, err)
+			t.Fatalf("no sshd answering on %s after 30s", addr)
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
@@ -211,4 +213,106 @@ func TestConnect(t *testing.T) {
 			t.Errorf("exit %d: %s", code, errOut)
 		}
 	})
+}
+
+// An identity whose key the server does not have: a clean error naming the hop, exit 1.
+func TestAuthRejected(t *testing.T) {
+	e := catalog(t)
+	if code, screen := inPTY(t, e, "connect", "bastion", "--", "true"); code != 0 { // trust the host key first
+		t.Fatalf("exit %d:\n%s", code, screen)
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := filepath.Join(t.TempDir(), "id_unauthorized")
+	if err := os.WriteFile(other, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ok(t, e, "identity", "edit", "e2e", "--key", other)
+	code, _, errOut := tazsh(t, e, "connect", "bastion", "--", "true")
+	want := "tazsh: connect bastion: target (bastion, " + bastionAddr + "): authentication failed for tazsh (tried: key " + other + " (identity e2e))\n"
+	if code != 1 || !strings.HasSuffix(errOut, want) {
+		t.Errorf("exit %d, stderr %q\nwant suffix %q", code, errOut, want)
+	}
+}
+
+// Recreated containers have new host keys: refused without a prompt, both fingerprints shown,
+// and the user's known_hosts is only read. Runs last: it replaces the containers.
+func TestHostKeyMismatch(t *testing.T) {
+	e := catalog(t)
+	var home, tazshHome string
+	for _, kv := range e {
+		if v, ok := strings.CutPrefix(kv, "HOME="); ok {
+			home = v
+		}
+		if v, ok := strings.CutPrefix(kv, "TAZSH_HOME="); ok {
+			tazshHome = v
+		}
+	}
+	userKnown := filepath.Join(home, ".ssh", "known_hosts")
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture := []byte("example.invalid " + string(ssh.MarshalAuthorizedKey(sshPub)))
+	if err := os.MkdirAll(filepath.Dir(userKnown), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userKnown, fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if code, screen := inPTY(t, e, "connect", "bastion", "--", "true"); code != 0 {
+		t.Fatalf("first connect: exit %d:\n%s", code, screen)
+	}
+	own := filepath.Join(tazshHome, "known_hosts")
+	b, err := os.ReadFile(own) // #nosec G304 -- the test's own TAZSH_HOME
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, oldKey, _, _, err := ssh.ParseKnownHosts(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	compose := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("docker", append([]string{"compose", "-f", "docker-compose.yml"}, args...)...).CombinedOutput(); err != nil { // #nosec G204 -- fixed test arguments
+			t.Fatalf("docker compose %v: %v\n%s", args, err, out)
+		}
+	}
+	compose("down", "-v")
+	compose("up", "-d", "--wait")
+	waitFor(t, bastionAddr)
+	host, port, _ := net.SplitHostPort(bastionAddr)
+	scan, err := exec.Command("ssh-keyscan", "-T", "2", "-t", oldKey.Type(), "-p", port, host).Output() // #nosec G204 -- fixed test address
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, newKey, _, _, err := ssh.ParseKnownHosts(scan)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	code, screen := inPTY(t, e, "connect", "bastion", "--", "true")
+	for _, want := range []string{"HOST KEY MISMATCH", ssh.FingerprintSHA256(oldKey), ssh.FingerprintSHA256(newKey), "known_hosts:1"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	if code == 0 || strings.Contains(screen, "Trust this host key") {
+		t.Errorf("exit %d, screen:\n%s", code, screen)
+	}
+	if after, err := os.ReadFile(userKnown); err != nil || !bytes.Equal(after, fixture) { // #nosec G304 -- the test's own HOME
+		t.Errorf("user known_hosts changed: %v\n%s", err, after)
+	}
 }

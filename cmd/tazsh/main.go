@@ -127,8 +127,13 @@ func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("import %s: %w", file, err)
 	}
+	fmt.Fprintf(stdout, "%s found in %s%s\n", plural(len(res.Hosts), "host"), file, warnCount(len(res.Warnings)))
 	for _, w := range res.Warnings {
 		fmt.Fprintf(stderr, "%s:%d: %s\n", file, w.Line, w.Msg)
+	}
+	if len(res.Hosts) == 0 && !*dryRun { // before load: an empty import must not create the database
+		fmt.Fprintln(stdout, "nothing to import")
+		return nil
 	}
 
 	ctx := context.Background()
@@ -155,6 +160,13 @@ func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return fmt.Errorf("import %s: %w", file, err)
 	}
 	return nil
+}
+
+func warnCount(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return " (" + plural(n, "warning") + ")"
 }
 
 func cmdLs(stdout io.Writer) error {

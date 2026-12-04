@@ -163,6 +163,10 @@ func dialHop(ctx context.Context, prev *ssh.Client, addr string, hop core.Effect
 		case timedOut:
 			return nil, fmt.Errorf("handshake: timed out after %s", opt.Timeout)
 		}
+		var ae *authError
+		if errors.As(err, &ae) { // already says all there is: drop x/crypto's "handshake failed" prefix
+			return nil, ae
+		}
 		return nil, fmt.Errorf("handshake: %w", err)
 	}
 	return ssh.NewClient(sc, chans, reqs), nil

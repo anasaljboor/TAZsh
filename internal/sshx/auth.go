@@ -42,25 +42,55 @@ func (a Auth) Methods() (ssh.ClientAuthCallback, func()) {
 	st := &authState{a: a}
 	stages := []func() ssh.AuthMethod{st.agentMethod, st.keyFileMethod, st.keyboardMethod, st.passwordMethod}
 	next := 0
+	var tried []string
 	cb := func(ctx *ssh.ClientAuthContext) (ssh.AuthMethod, error) {
 		for next < len(stages) {
-			m := stages[next]()
+			i := next
 			next++
-			if m != nil && slices.Contains(ctx.AllowedMethods, methodName(next-1)) {
+			if !slices.Contains(ctx.AllowedMethods, methodName(i)) {
+				continue
+			}
+			if m := stages[i](); m != nil {
+				tried = append(tried, st.label(i))
 				return m, nil
 			}
 		}
-		if st.err != nil { // x/crypto keeps only the last method's error; the key file's is the useful one
+		if st.err != nil { // the key file's own error says more than the summary
 			return nil, st.err
 		}
-		return nil, nil //nolint:nilnil // nil, nil tells x/crypto there is nothing left to try
+		// Never nil, nil: x/crypto would then return the last method's error, which for a
+		// keyboard-interactive the server fails at once is "unexpected message type 51".
+		return nil, &authError{User: a.User, Tried: tried}
 	}
 	return cb, st.done
+}
+
+// authError means the server refused every method there was to try. Tried names
+// the methods (key paths, never key material), in order.
+type authError struct {
+	User  string
+	Tried []string
+}
+
+func (e *authError) Error() string {
+	tried := strings.Join(e.Tried, ", ")
+	if tried == "" {
+		tried = "nothing the server accepts"
+	}
+	return fmt.Sprintf("authentication failed for %s (tried: %s)", e.User, tried)
 }
 
 // methodName is the SSH method of stage i, as servers list them.
 func methodName(i int) string {
 	return []string{"publickey", "publickey", "keyboard-interactive", "password"}[i]
+}
+
+// label names stage i for the "tried" list: never key material, only the path the user configured.
+func (st *authState) label(i int) string {
+	if i == 1 {
+		return fmt.Sprintf("key %s (identity %s)", st.a.Identity.KeyRef, st.a.Identity.Name)
+	}
+	return []string{"ssh-agent", "", "keyboard-interactive", "password"}[i]
 }
 
 type authState struct {

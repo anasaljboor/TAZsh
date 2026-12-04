@@ -88,8 +88,8 @@ tazsh connect HOSTREF [--dry-run] [-t] [-- COMMAND [ARGS...]]
   put the local terminal in raw mode, pipe stdin/stdout/stderr, forward `SIGWINCH` as window-change.
   **Restore the terminal on every exit path:** normal exit, remote close, error, `SIGINT`/`SIGTERM`, panic in the session goroutines.
 - **Remote command** (`-- COMMAND`): run it without a PTY unless `-t` is given; stdout/stderr stay separate.
-- **Exit code:** tazsh exits with the remote exit status; a signal-killed remote command → 255 with a message.
-  Connection or auth failure → 1. Bad usage → 2.
+- **Exit code:** see the table in [005b](005b-connect-fixes.md#2-exit-codes-and-messages) (remote status; 255 for a
+  signal-killed command or a lost session; 1 before a session started; 128+N on SIGTERM/SIGHUP; 2 for bad usage).
 - `--dry-run`: print the resolved chain (`you → acme / bastion (deploy@10.0.0.1:22) → db-1 (deploy@10.0.0.5:22)`)
   and the auth that would be tried, without touching the network or any key file.
 - Before connecting, print one line to stderr: `connecting to acme / prod / db-1 (PROD) via acme / bastion`.

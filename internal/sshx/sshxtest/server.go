@@ -29,15 +29,16 @@ type Server struct {
 }
 
 type Options struct {
-	Keys        []ssh.PublicKey // accepted for public-key auth
-	Password    string          // accepted password; "" = no password auth
-	Keyboard    string          // accepted keyboard-interactive answer; "" = none
-	Instruction string          // keyboard-interactive instruction; "" = none
-	Question    string          // keyboard-interactive question; "" = "Code: "
-	Forward     bool            // allow direct-tcpip, to act as a jump host
-	HostKeys    []ssh.Signer    // default: one fresh ed25519 key
-	Shell       glider.Handler  // handler for sessions without a command
-	Requests    map[string]glider.RequestHandler
+	Keys              []ssh.PublicKey // accepted for public-key auth
+	Password          string          // accepted password; "" = no password auth
+	Keyboard          string          // accepted keyboard-interactive answer; "" = none
+	Instruction       string          // keyboard-interactive instruction; "" = none
+	Question          string          // keyboard-interactive question; "" = "Code: "
+	KeyboardNoDevices bool            // offer keyboard-interactive but fail it at once, like sshd without PAM
+	Forward           bool            // allow direct-tcpip, to act as a jump host
+	HostKeys          []ssh.Signer    // default: one fresh ed25519 key
+	Shell             glider.Handler  // handler for sessions without a command
+	Requests          map[string]glider.RequestHandler
 }
 
 func New(t testing.TB, o Options) *Server {
@@ -118,6 +119,9 @@ func New(t testing.TB, o Options) *Server {
 			}
 			return false
 		}
+	}
+	if o.KeyboardNoDevices {
+		srv.KeyboardInteractiveHandler = func(glider.Context, ssh.KeyboardInteractiveChallenge) bool { return false }
 	}
 	if o.Forward {
 		srv.LocalPortForwardingCallback = func(glider.Context, string, uint32) bool { return true }

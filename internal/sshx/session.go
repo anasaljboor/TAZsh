@@ -30,7 +30,7 @@ type IO struct {
 // a shell when the local side is a terminal: like OpenSSH, piped input to a
 // shell gets no terminal, so it is not echoed back with \r\n line endings.
 // A command killed by a signal returns 255 and an error saying so;
-// a lost connection returns 1 and an error.
+// a lost connection returns 255 and ErrConnectionLost.
 func (c *Client) Run(ctx context.Context, command string, pty bool, sio IO) (int, error) {
 	s, err := c.NewSession()
 	if err != nil {
@@ -97,6 +97,9 @@ func (c *Client) Run(ctx context.Context, command string, pty bool, sio IO) (int
 	return c.exitStatus(ctx, s.Wait())
 }
 
+// ErrConnectionLost means the session ended with no exit status: the target or a jump host went away.
+var ErrConnectionLost = errors.New("connection lost")
+
 func (c *Client) exitStatus(ctx context.Context, err error) (int, error) {
 	var exit *ssh.ExitError
 	var missing *ssh.ExitMissingError
@@ -108,11 +111,11 @@ func (c *Client) exitStatus(ctx context.Context, err error) (int, error) {
 	case errors.As(err, &exit):
 		return exit.ExitStatus(), nil
 	case c.Err() != nil:
-		return 1, c.Err()
+		return 255, fmt.Errorf("%w: %w", ErrConnectionLost, c.Err())
 	case ctx.Err() != nil:
 		return 1, fmt.Errorf("session: %w", ctx.Err())
 	case errors.As(err, &missing):
-		return 255, errors.New("the remote side closed the session without an exit status")
+		return 255, ErrConnectionLost
 	}
 	return 1, fmt.Errorf("session: %w", err)
 }

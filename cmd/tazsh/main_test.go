@@ -163,3 +163,29 @@ func markProd(t *testing.T, path, name string) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestImportNothingToImport(t *testing.T) {
+	h := home(t)
+	conf := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(conf, []byte("Include ~/.ssh/config.d/*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := tazsh(t, "", "import", conf)
+	if code != 0 || out != "0 hosts found in "+conf+" (1 warning)\nnothing to import\n" {
+		t.Errorf("exit %d, stdout %q", code, out)
+	}
+	if !strings.Contains(errOut, conf+":1: Include ~/.ssh/config.d/*: not followed") {
+		t.Errorf("stderr %q", errOut)
+	}
+	if entries, _ := os.ReadDir(h); len(entries) != 0 {
+		t.Errorf("import of nothing wrote %v", entries)
+	}
+
+	if _, out, _ := tazsh(t, "", "import", "--dry-run", conf); !strings.HasPrefix(out, "0 hosts found in "+conf+" (1 warning)\n") ||
+		!strings.HasSuffix(out, "dry run: nothing saved\n") {
+		t.Errorf("dry run stdout %q", out)
+	}
+	if _, out, _ := tazsh(t, "", "import", "--dry-run", fixture); !strings.HasPrefix(out, "3 hosts found in "+fixture+" (") {
+		t.Errorf("summary for a real file: %q", out)
+	}
+}
