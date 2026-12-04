@@ -26,6 +26,7 @@ var version = "dev"
 const usage = `usage:
   tazsh import [--group NAME] [--update] [--dry-run] FILE   (FILE "-" reads stdin)
   tazsh ls
+  tazsh connect HOST [--dry-run] [-t] [-- COMMAND [ARGS...]]   (exits with the remote exit status)
   tazsh version
 
   tazsh group add NAME [--parent GROUP] [settings]
@@ -65,6 +66,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "import":
 		err = cmdImport(args[1:], stdin, stdout, stderr)
+	case "connect":
+		err = cmdConnect(args[1:], stdin, stdout, stderr)
 	case "ls":
 		if len(args) > 1 {
 			err = errUsage
@@ -80,7 +83,13 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	default:
 		err = errUsage
 	}
+	var status *exitStatus
 	switch {
+	case errors.As(err, &status):
+		if status.err != nil {
+			fmt.Fprintln(stderr, "tazsh:", status.err)
+		}
+		return status.code
 	case errors.Is(err, errUsage):
 		if err != errUsage { //nolint:errorlint // the bare sentinel has no message worth printing
 			fmt.Fprintln(stderr, "tazsh:", strings.TrimPrefix(err.Error(), errUsage.Error()+": "))
