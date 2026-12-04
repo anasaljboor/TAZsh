@@ -3,6 +3,23 @@
 When the agent stops and needs a decision, it writes the entry here (see CLAUDE.md, "Keep going vs. stop and ask").
 Newest at the top. Format: date, spec, what was tried, what is blocking, options.
 
+## 2026-12-04 — spec 005: stricter host addresses can lock out an existing catalog
+
+Not blocking; a heads-up for anyone with a catalog from before this change.
+`core.Validate` now allows only letters, digits and `- . _ : %` in a host address (security audit run-2, lead 1).
+Before, an alias like `Host b,c` could be imported or added. Every command validates the catalog when it loads it,
+so one such host makes every command fail, `host edit` included.
+
+Check once, read only (default path; `$TAZSH_HOME/tazsh.db` if set):
+
+```
+sqlite3 "$HOME/Library/Application Support/tazsh/tazsh.db" "SELECT name, address FROM hosts"
+```
+
+On Linux the default is `~/.config/tazsh/tazsh.db`. Fix a bad row with an UPDATE, or delete the catalog: nothing
+has been released, so no migration is planned. Options if this ever ships with real users: validate addresses only on
+Save (the host-key callback still refuses pattern hostnames), or let `host edit` load a catalog that fails only this check.
+
 ## 2026-12-03 — spec 001 part 3: `kevinburke/ssh_config` does not fit
 
 Parts 0 and 1+2 are done on `feat/001-part0-bootstrap` and `feat/001-core-resolve` (green, core coverage 100%).
