@@ -1,7 +1,7 @@
 ---
 id: 005
 title: Connect over SSH (jump chains, host keys, interactive shell)
-status: ready
+status: done
 depends_on: [004]
 approved_dependencies:
   - golang.org/x/crypto        # ssh, ssh/agent, ssh/knownhosts
