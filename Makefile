@@ -15,9 +15,14 @@ sec:
 	$(GOSEC) -quiet ./...
 	$(GOVULNCHECK) ./...
 
-# ponytail: stub until sshx exists; upgrade path is openssh-server containers driving ./e2e/... (spec TBD).
+COMPOSE := docker compose -f e2e/docker-compose.yml
+
+# Fresh key per run, then containers, tests, and teardown even when tests fail.
 e2e:
-	@echo "no e2e tests yet"
+	mkdir -p e2e/testdata && rm -f e2e/testdata/id_ed25519 e2e/testdata/id_ed25519.pub
+	ssh-keygen -q -t ed25519 -N '' -C tazsh-e2e -f e2e/testdata/id_ed25519
+	$(COMPOSE) up -d --wait
+	cd e2e && go test -tags e2e -count=1 -v ./... ; status=$$?; cd .. && $(COMPOSE) down -v; exit $$status
 
 run:
 	go run ./cmd/tazsh
