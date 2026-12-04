@@ -100,7 +100,8 @@ func TestValidate(t *testing.T) {
 			c.Hosts["blank"] = Host{ID: "blank", Name: "   ", Address: "x"}
 			c.Hosts["long"] = Host{ID: "long", Name: strings.Repeat("é", 129), Address: "x"}
 			c.Groups["ctl"] = Group{ID: "ctl", Name: "a\x1bb"}
-		}, []string{`host "slash"`, `host "blank"`, `host "long"`, `group "ctl"`}},
+			c.Groups["c1"] = Group{ID: "c1", Name: "a\x9b2Jb"} // raw 8-bit CSI: invalid UTF-8
+		}, []string{`host "slash"`, `host "blank"`, `host "long"`, `group "ctl"`, `group "c1"`}},
 		{"jump cycle only Resolve can see", func(c *Catalog) {
 			b := c.Hosts["bastion"]
 			b.Settings.JumpHostID = ptr("web")

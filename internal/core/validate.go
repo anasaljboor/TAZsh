@@ -132,6 +132,8 @@ func CheckName(n string) error {
 		return fmt.Errorf("name longer than %d characters", maxNameLen)
 	case strings.Contains(n, "/"):
 		return fmt.Errorf("name %q contains '/'", n)
+	case !utf8.ValidString(n): // invalid bytes decode to U+FFFD and would pass the control check
+		return fmt.Errorf("name %q is not valid UTF-8", n)
 	case strings.ContainsFunc(n, unicode.IsControl):
 		return fmt.Errorf("name %q contains a control character", n)
 	}
@@ -140,7 +142,8 @@ func CheckName(n string) error {
 
 const maxTagLen = 64
 
-// CheckTag reports whether tag is a valid host tag: 1-64 characters, no whitespace, no comma.
+// CheckTag reports whether tag is a valid host tag: 1-64 characters, valid UTF-8,
+// no whitespace, no comma, no control characters.
 // The importer and the CLI share these rules.
 func CheckTag(tag string) error {
 	switch {
@@ -152,6 +155,10 @@ func CheckTag(tag string) error {
 		return fmt.Errorf("tag %q contains a comma", tag)
 	case strings.ContainsFunc(tag, unicode.IsSpace):
 		return fmt.Errorf("tag %q contains whitespace", tag)
+	case !utf8.ValidString(tag):
+		return fmt.Errorf("tag %q is not valid UTF-8", tag)
+	case strings.ContainsFunc(tag, unicode.IsControl):
+		return fmt.Errorf("tag %q contains a control character", tag)
 	}
 	return nil
 }

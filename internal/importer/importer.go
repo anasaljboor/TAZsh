@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -323,7 +324,8 @@ func split(line string) (kw string, args []string, err error) {
 	// character there could clear the screen or worse. Comments are never printed.
 	// The error does not quote the value: binary input may be key material.
 	for _, v := range append([]string{kw}, args...) {
-		if strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		// Invalid UTF-8 decodes to U+FFFD, which IsPrint accepts; raw 8-bit control bytes (0x9B CSI) hide there.
+		if !utf8.ValidString(v) || strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) {
 			return "", nil, errors.New("control or other non-printable character")
 		}
 	}
