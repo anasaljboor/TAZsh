@@ -206,13 +206,18 @@ func (s *Store) Load(ctx context.Context) (*core.Catalog, core.Defaults, Revisio
 	if err != nil {
 		return nil, core.Defaults{}, 0, fmt.Errorf("load %s: %w", s.path, err)
 	}
+	// Save validated what it wrote, but the file may have been changed since (a restored
+	// backup, a synced folder); the CLI relies on a valid catalog (bounded walks, safe output).
+	if err := validate(c, d); err != nil {
+		return nil, core.Defaults{}, 0, fmt.Errorf("load %s: the database was changed outside tazsh and is not valid: %w", s.path, err)
+	}
 	return c, d, rev, nil
 }
 
 // Save validates c and replaces the stored catalog and defaults with it in one
 // transaction. It fails with ErrConflict if the database is no longer at base.
 func (s *Store) Save(ctx context.Context, c *core.Catalog, d core.Defaults, base Revision) (Revision, error) {
-	if err := core.Validate(c); err != nil {
+	if err := validate(c, d); err != nil {
 		return 0, fmt.Errorf("save %s: invalid catalog: %w", s.path, err)
 	}
 	next := base + 1
@@ -314,4 +319,13 @@ func scanAll(ctx context.Context, tx *sql.Tx, q string, scan func(*sql.Rows) err
 		return fmt.Errorf("read rows: %w", err)
 	}
 	return nil
+}
+
+// validate checks what Save writes and Load returns: the catalog and the stored default user.
+func validate(c *core.Catalog, d core.Defaults) error {
+	err := core.Validate(c)
+	if e := core.CheckText(d.User); e != nil {
+		err = errors.Join(err, fmt.Errorf("default user %w", e))
+	}
+	return err //nolint:wrapcheck // callers wrap with the path
 }

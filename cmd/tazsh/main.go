@@ -284,7 +284,7 @@ func printTree(w io.Writer, c *core.Catalog, d core.Defaults) {
 		slices.SortFunc(gs, func(a, b core.Group) int { return strings.Compare(a.Name, b.Name) })
 		for _, g := range gs {
 			fmt.Fprintf(w, "%s%s/\n", indent, g.Name)
-			walk(g.ID, indent+"  ") // the catalog was validated on save, so groups have no cycles
+			walk(g.ID, indent+"  ") // Load validates the catalog, so groups have no cycles
 		}
 	}
 	walk("", "")
