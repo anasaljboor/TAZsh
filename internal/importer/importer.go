@@ -66,16 +66,17 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 	sc := bufio.NewScanner(r)
 	n := 1
 	for ; sc.Scan(); n++ {
-		// A key file passed by mistake is refused before any of it can reach a message.
-		if strings.Contains(sc.Text(), "-----BEGIN") {
-			return nil, fmt.Errorf("import ssh config: line %d: looks like a private key, not an ssh config", n)
-		}
-		kw, args, err := split(sc.Text())
+		kw, args, err := split(sc.Text()) // its errors never quote the line
 		if err != nil {
 			return nil, fmt.Errorf("import ssh config: line %d: %w", n, err)
 		}
 		if kw == "" {
 			continue
+		}
+		// A key file passed by mistake is refused before any of it can reach a message.
+		// split dropped comments, so a comment that mentions -----BEGIN is fine.
+		if strings.Contains(kw+" "+strings.Join(args, " "), "-----BEGIN") {
+			return nil, fmt.Errorf("import ssh config: line %d: looks like a private key, not an ssh config", n)
 		}
 		key := strings.ToLower(kw)
 		if len(args) == 0 && key != "tag" { // an empty Tag is only a warning (spec 003)

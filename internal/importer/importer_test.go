@@ -357,3 +357,11 @@ func TestKeyMaterialNeverEchoed(t *testing.T) {
 		})
 	}
 }
+
+func TestBeginInCommentIsNotAKey(t *testing.T) {
+	in := "# notes: never paste -----BEGIN lines here\nHost a\n  HostName a.example.test # not -----BEGIN either\n"
+	res, err := ImportSSHConfig(strings.NewReader(in), "Imported")
+	if err != nil || len(res.Hosts) != 1 || res.Hosts[0].Address != "a.example.test" {
+		t.Fatalf("err = %v, hosts = %+v", err, res)
+	}
+}
