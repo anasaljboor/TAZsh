@@ -84,6 +84,9 @@ Rules:
 1. **Target group:** reuse an existing top-level group named `GroupName`; otherwise create it. Re-importing the same file lands in the same group.
 2. **Hosts** are matched by `Name` **inside the target group only**.
    - no match → added with a new ID
+   - "Same" and "update" cover only what an ssh config can carry: `Address`, `User`, `Port`,
+     `IdentityID`, `JumpHostID`. `Env` and `Tags` exist only in TAZsh: never compared, never overwritten.
+     (Decided 2026-12-04, so a re-import never drops a host's prod mark.)
    - match, same address and settings → unchanged
    - match, different → updated if `Update`, else skipped (reported, existing host untouched)
    - tags and the user's manual edits to a skipped host are never lost
