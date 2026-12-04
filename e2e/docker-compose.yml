@@ -3,7 +3,7 @@
 name: tazsh-e2e
 
 x-sshd: &sshd
-  image: lscr.io/linuxserver/openssh-server:latest
+  image: lscr.io/linuxserver/openssh-server:10.3_p1-r2-ls245 # pinned: forwarding.sh edits a path inside the image
   environment:
     PUID: "1000"
     PGID: "1000"
