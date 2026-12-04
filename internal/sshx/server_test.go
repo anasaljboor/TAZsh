@@ -32,6 +32,7 @@ type serverOpts struct {
 	forward  bool            // allow direct-tcpip, to act as a jump host
 	hostKeys []ssh.Signer    // default: one fresh ed25519 key
 	shell    glider.Handler  // handler for sessions without a command
+	requests map[string]glider.RequestHandler
 }
 
 func newServer(t *testing.T, o serverOpts) *testServer {
@@ -81,6 +82,7 @@ func newServer(t *testing.T, o serverOpts) *testServer {
 			return conn
 		},
 	}
+	srv.RequestHandlers = o.requests
 	for _, k := range o.hostKeys {
 		srv.AddHostKey(k)
 	}
