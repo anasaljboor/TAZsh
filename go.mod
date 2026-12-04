@@ -2,6 +2,8 @@ module github.com/anasaljboor/tazsh
 
 go 1.26.6
 
+toolchain go1.26.11
+
 require (
 	github.com/creack/pty v1.1.24
 	github.com/gliderlabs/ssh v0.3.8
