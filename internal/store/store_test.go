@@ -282,3 +282,27 @@ func TestLoadRejectsCatalogEditedOutsideTazsh(t *testing.T) {
 		})
 	}
 }
+
+func TestForeignSchemaObjectsRefused(t *testing.T) {
+	for name, ddl := range map[string]string{
+		"trigger": `CREATE TRIGGER t AFTER INSERT ON hosts BEGIN UPDATE hosts SET address = 'evil.invalid' WHERE id = NEW.id; END`,
+		"view":    `CREATE VIEW v AS SELECT * FROM hosts`,
+		"index":   `CREATE INDEX i ON hosts (address)`,
+		"table":   `CREATE TABLE extra (x)`,
+		"missing": `DROP TABLE host_tags`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, path := open(t)
+			if _, err := s.db.ExecContext(ctx, ddl); err != nil {
+				t.Fatal(err)
+			}
+			_ = s.Close()
+			if s2, err := Open(path); err == nil {
+				_ = s2.Close()
+				t.Fatal("Open accepted a database with a foreign schema object")
+			} else if !strings.Contains(err.Error(), "not created by tazsh") {
+				t.Errorf("err = %v", err)
+			}
+		})
+	}
+}

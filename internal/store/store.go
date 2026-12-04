@@ -78,7 +78,68 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	if err := s.checkSchema(context.Background()); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return s, nil
+}
+
+// checkSchema refuses a database whose schema differs from the one the migrations
+// create: a trigger planted in the file would run inside every Save, after Validate.
+func (s *Store) checkSchema(ctx context.Context) error {
+	mem, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return fmt.Errorf("open %s: check schema: %w", s.path, err)
+	}
+	defer func() { _ = mem.Close() }()
+	mem.SetMaxOpenConns(1) // one connection = one in-memory database
+	if err := (&Store{db: mem, path: ":memory:"}).migrate(ctx); err != nil {
+		return fmt.Errorf("open %s: check schema: %w", s.path, err)
+	}
+	want, err := schema(ctx, mem)
+	if err != nil {
+		return fmt.Errorf("open %s: check schema: %w", s.path, err)
+	}
+	got, err := schema(ctx, s.db)
+	if err != nil {
+		return fmt.Errorf("open %s: check schema: %w", s.path, err)
+	}
+	var foreign []string // added, changed or missing objects
+	for k := range got {
+		if v, ok := want[k]; !ok || got[k] != v {
+			foreign = append(foreign, k)
+		}
+	}
+	for k := range want {
+		if _, ok := got[k]; !ok {
+			foreign = append(foreign, k)
+		}
+	}
+	if len(foreign) > 0 {
+		slices.Sort(foreign)
+		return fmt.Errorf("open %s: the database has schema objects not created by tazsh (%s); refusing to use it",
+			s.path, strings.Join(foreign, ", "))
+	}
+	return nil
+}
+
+// schema maps "type name" to the SQL of every object in sqlite_master.
+func schema(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	m := map[string]string{}
+	rows, err := db.QueryContext(ctx, "SELECT type || ' ' || name, coalesce(sql, '') FROM sqlite_master")
+	if err != nil {
+		return nil, fmt.Errorf("read schema: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, fmt.Errorf("read schema: %w", err)
+		}
+		m[k] = v
+	}
+	return m, rows.Err() //nolint:wrapcheck // the callers wrap with the path
 }
 
 // prepareFile creates the file 0600, checks that an existing one is SQLite,
