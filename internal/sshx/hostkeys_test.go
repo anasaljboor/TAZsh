@@ -1,0 +1,276 @@
+package sshx
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/rsa"
+	"errors"
+	"io/fs"
+	"net"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+)
+
+// fakePrompter answers from a list and records every question.
+type fakePrompter struct {
+	interactive bool
+	answers     []string
+	asked       []string
+}
+
+func (p *fakePrompter) Interactive() bool { return p.interactive }
+
+func (p *fakePrompter) Prompt(msg string, _ bool) ([]byte, error) {
+	p.asked = append(p.asked, msg)
+	if !p.interactive {
+		return nil, ErrNotInteractive
+	}
+	if len(p.answers) == 0 {
+		return nil, errors.New("fakePrompter: no answer left")
+	}
+	a := p.answers[0]
+	p.answers = p.answers[1:]
+	return []byte(a), nil
+}
+
+func ed25519Key(t *testing.T) ssh.Signer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func rsaKey(t *testing.T) ssh.Signer {
+	t.Helper()
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// hostKeys returns a HostKeys over a temp TAZsh file and a "user" known_hosts
+// fixture whose bytes must not change during the test.
+func hostKeys(t *testing.T, p Prompter, userLines ...string) *HostKeys {
+	t.Helper()
+	dir := t.TempDir()
+	user := filepath.Join(dir, "user_known_hosts")
+	fixture := []byte(strings.Join(append([]string{"# user fixture, read only"}, userLines...), "\n") + "\n")
+	if err := os.WriteFile(user, fixture, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if got, err := os.ReadFile(user); err != nil || !bytes.Equal(got, fixture) { //nolint:gosec // test reads its own temp file
+			t.Errorf("user known_hosts fixture changed (err %v)", err)
+		}
+	})
+	return &HostKeys{UserFile: user, OwnFile: filepath.Join(dir, "tazsh", "known_hosts"), Prompter: p}
+}
+
+var remote = &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}
+
+func TestUnknownHostTrustedWithYes(t *testing.T) {
+	p := &fakePrompter{interactive: true, answers: []string{"yes"}}
+	hk := hostKeys(t, p)
+	key := ed25519Key(t).PublicKey()
+	if err := hk.Callback()("db.example.test:2222", remote, key); err != nil {
+		t.Fatalf("trust: %v", err)
+	}
+	q := p.asked[0]
+	for _, want := range []string{"[db.example.test]:2222", "ssh-ed25519", ssh.FingerprintSHA256(key), `Type "yes"`} {
+		if !strings.Contains(q, want) {
+			t.Errorf("question lacks %q:\n%s", want, q)
+		}
+	}
+	fi, err := os.Stat(hk.OwnFile)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("own known_hosts: %v %v", fi, err)
+	}
+	if got, _ := os.ReadFile(hk.OwnFile); !strings.HasPrefix(string(got), "[db.example.test]:2222 ssh-ed25519 ") { //nolint:gosec // temp file
+		t.Errorf("recorded line: %q", got)
+	}
+	// Second connect: silent.
+	if err := hk.Callback()("db.example.test:2222", remote, key); err != nil || len(p.asked) != 1 {
+		t.Errorf("second check: err %v, asked %d times", err, len(p.asked))
+	}
+}
+
+func TestUnknownHostNotTrusted(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		p    *fakePrompter
+	}{
+		{"answer y", &fakePrompter{interactive: true, answers: []string{"y"}}},
+		{"answer no", &fakePrompter{interactive: true, answers: []string{"no"}}},
+		{"answer YES", &fakePrompter{interactive: true, answers: []string{"YES"}}},
+		{"non-interactive", &fakePrompter{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			hk := hostKeys(t, tt.p)
+			if err := hk.Callback()("db.example.test:22", remote, ed25519Key(t).PublicKey()); err == nil {
+				t.Fatal("want error")
+			}
+			if _, err := os.Stat(hk.OwnFile); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("own known_hosts written: %v", err)
+			}
+			if !tt.p.interactive && len(tt.p.asked) != 0 {
+				t.Error("non-interactive run was prompted")
+			}
+		})
+	}
+}
+
+func TestNilPrompterNeverTrusts(t *testing.T) {
+	hk := hostKeys(t, nil)
+	if err := hk.Callback()("db.example.test:22", remote, ed25519Key(t).PublicKey()); err == nil ||
+		!strings.Contains(err.Error(), "connect once from a terminal") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestMismatchRefusedWithoutPrompt(t *testing.T) {
+	known, offered := ed25519Key(t).PublicKey(), ed25519Key(t).PublicKey()
+	line := knownhosts.Line([]string{"db.example.test"}, known)
+
+	t.Run("user file", func(t *testing.T) {
+		p := &fakePrompter{interactive: true, answers: []string{"yes"}}
+		hk := hostKeys(t, p, line)
+		err := hk.Callback()("db.example.test:22", remote, offered)
+		checkMismatch(t, err, offered, hk.UserFile+":2")
+		if len(p.asked) != 0 {
+			t.Error("mismatch prompted the user")
+		}
+	})
+	t.Run("own file", func(t *testing.T) {
+		p := &fakePrompter{interactive: true, answers: []string{"yes"}}
+		hk := hostKeys(t, p)
+		if err := os.MkdirAll(filepath.Dir(hk.OwnFile), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(hk.OwnFile, []byte("# mine\n"+line+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		checkMismatch(t, hk.Callback()("db.example.test:22", remote, offered), offered, hk.OwnFile+":2")
+		if len(p.asked) != 0 {
+			t.Error("mismatch prompted the user")
+		}
+	})
+}
+
+func checkMismatch(t *testing.T, err error, offered ssh.PublicKey, fileLine string) {
+	t.Helper()
+	if err == nil {
+		t.Fatal("mismatch accepted")
+	}
+	for _, want := range []string{"MISMATCH", "db.example.test:22", ssh.FingerprintSHA256(offered), fileLine} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q:\n%v", want, err)
+		}
+	}
+}
+
+func TestRevokedRefused(t *testing.T) {
+	key := ed25519Key(t).PublicKey()
+	hk := hostKeys(t, &fakePrompter{interactive: true, answers: []string{"yes"}},
+		"@revoked * "+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))))
+	if err := hk.Callback()("db.example.test:22", remote, key); err == nil || !strings.Contains(err.Error(), "revoked") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestAlgorithms(t *testing.T) {
+	ed, rs := ed25519Key(t).PublicKey(), rsaKey(t).PublicKey()
+	hk := hostKeys(t, nil,
+		knownhosts.Line([]string{"ed.example.test"}, ed),
+		knownhosts.Line([]string{"[both.example.test]:2222"}, ed),
+		knownhosts.Line([]string{"[both.example.test]:2222"}, rs))
+	for addr, want := range map[string][]string{
+		"ed.example.test:22":      {ssh.KeyAlgoED25519},
+		"both.example.test:2222":  {ssh.KeyAlgoED25519, ssh.KeyAlgoRSASHA512, ssh.KeyAlgoRSASHA256},
+		"unknown.example.test:22": nil,
+		"ed.example.test:2222":    nil, // another port is another host
+	} {
+		got, err := hk.Algorithms(addr)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("Algorithms(%s) = %v, %v; want %v", addr, got, err, want)
+		}
+	}
+}
+
+func TestRecordKeepsLinesApart(t *testing.T) {
+	hk := hostKeys(t, &fakePrompter{interactive: true, answers: []string{"yes"}})
+	if err := os.MkdirAll(filepath.Dir(hk.OwnFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hk.OwnFile, []byte("# no final newline"), 0o644); err != nil { //nolint:gosec // loose on purpose: record must tighten it
+		t.Fatal(err)
+	}
+	if err := hk.Callback()("a.example.test:22", remote, ed25519Key(t).PublicKey()); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(hk.OwnFile) //nolint:gosec // temp file
+	if !strings.HasPrefix(string(got), "# no final newline\na.example.test ") {
+		t.Errorf("file = %q", got)
+	}
+	if fi, _ := os.Stat(hk.OwnFile); fi.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v", fi.Mode().Perm())
+	}
+}
+
+func TestTermPrompterNotATerminal(t *testing.T) {
+	f, err := os.CreateTemp(t.TempDir(), "stdin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	p := TermPrompter{In: f, Out: &bytes.Buffer{}}
+	if _, err := p.Prompt("q? ", false); !errors.Is(err, ErrNotInteractive) || p.Interactive() {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// TestHostKeyCheckingNeverDisabled bans the call that disables host-key checking, tests included (CLAUDE.md).
+func TestHostKeyCheckingNeverDisabled(t *testing.T) {
+	needle := []byte("Insecure" + "IgnoreHostKey") // split, so this file does not match itself
+	root := filepath.Join("..", "..")
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && (d.Name() == ".git" || d.Name() == ".agents" || d.Name() == ".claude") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || filepath.Ext(path) != ".go" {
+			return nil
+		}
+		b, err := os.ReadFile(path) //nolint:gosec // reads the repo's own sources
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		if bytes.Contains(b, needle) {
+			t.Errorf("%s uses %s", path, needle)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
