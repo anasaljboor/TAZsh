@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -120,6 +121,50 @@ func TestSaveConflict(t *testing.T) {
 	c2.Groups["g_b"] = core.Group{ID: "g_b", Name: "B"}
 	if _, err := s.Save(ctx, c2, d2, r2); !errors.Is(err, ErrConflict) {
 		t.Errorf("second Save: err = %v, want ErrConflict", err)
+	}
+}
+
+func TestConcurrentSavesConflictCleanly(t *testing.T) {
+	// Several programs (TUI, GUI, CLI) on one file all load revision 0, then save at once.
+	// Exactly one wins; every other save must be ErrConflict, never a raw "database is locked".
+	_, path := open(t)
+	const n = 8
+	stores := make([]*Store, n)
+	for i := range stores {
+		s, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		stores[i] = s
+	}
+	errs := make(chan error, n)
+	start := make(chan struct{})
+	for i, s := range stores {
+		c, d, rev, err := s.Load(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		id := fmt.Sprintf("g_%d", i)
+		c.Groups[id] = core.Group{ID: id, Name: id}
+		go func() {
+			<-start
+			_, err := s.Save(ctx, c, d, rev)
+			errs <- err
+		}()
+	}
+	close(start)
+	wins := 0
+	for range n {
+		switch err := <-errs; {
+		case err == nil:
+			wins++
+		case !errors.Is(err, ErrConflict):
+			t.Errorf("save failed with %v, want ErrConflict", err)
+		}
+	}
+	if wins != 1 {
+		t.Errorf("%d saves succeeded, want 1", wins)
 	}
 }
 
