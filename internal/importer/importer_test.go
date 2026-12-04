@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -16,6 +17,7 @@ type hostView struct {
 	Name, Address, User string
 	Port                int
 	Identity, Jump      string
+	Tags                string // comma-joined, in order
 }
 
 func view(hs []core.Host) []hostView {
@@ -28,7 +30,7 @@ func view(hs []core.Host) []hostView {
 	var out []hostView
 	for _, h := range hs {
 		v := hostView{Name: h.Name, Address: h.Address, User: deref(h.Settings.User),
-			Identity: deref(h.Settings.IdentityID), Jump: deref(h.Settings.JumpHostID)}
+			Identity: deref(h.Settings.IdentityID), Jump: deref(h.Settings.JumpHostID), Tags: strings.Join(h.Tags, ",")}
 		if h.Settings.Port != nil {
 			v.Port = *h.Settings.Port
 		}
@@ -90,6 +92,18 @@ func TestImportSSHConfig(t *testing.T) {
 				{Name: "app", Address: "10.0.0.3", Jump: "host:inner"},
 				{Name: "inner", Address: "10.0.0.2", Jump: "host:bastion"},
 				{Name: "bastion", Address: "bastion.example.test"},
+			},
+		},
+		{
+			file: "tags.conf",
+			hosts: []hostView{
+				{Name: "web-1", Address: "10.0.0.1", Tags: "prod,eu"}, // duplicate dropped, file order kept
+				{Name: "web-2", Address: "10.0.0.2"},                  // every Tag invalid, host still imported
+				{Name: "api", Address: "10.0.0.3", Tags: "spaced"},    // value trimmed
+			},
+			warns: []wantWarn{
+				{9, "one value"}, {10, "comma"}, {11, "empty"}, {12, "64"}, {13, "empty"},
+				{14, "Host *"}, // the block's own warning; its Tag adds none
 			},
 		},
 		{
@@ -197,6 +211,10 @@ func TestImportSSHConfigMalformed(t *testing.T) {
 		{"host without alias", "Host\n", "line 1"},
 		{"unterminated quote", "Host a\n  IdentityFile \"/fake/keys/x\n", "line 2"},
 		{"missing keyword", "= value\n", "line 1"},
+		{"control character in tag", "Host a\n  Tag \"\x1b[2J\"\n", "line 2"},
+		{"control character in alias", "Host a\x1b[2J\n", "line 1"},
+		{"control character in hostname", "Host a\n  HostName \"10.0.0.1\x07\"\n", "line 2"},
+		{"control character in keyword", "Host a\n  Us\x1ber x\n", "line 2"},
 		{"empty user", "Host a\n  User \"\"\n", "line 2"},
 		{"empty identity file", "Host a\n  IdentityFile \"\"\n", "line 2"},
 		{"line too long", "Host a\n  User " + strings.Repeat("x", 70000) + "\n", "line 2"},
@@ -226,6 +244,8 @@ func TestSplit(t *testing.T) {
 		{"\tPort = 22  ", "Port", []string{"22"}},
 		{`IdentityFile "/fake/keys/with space"`, "IdentityFile", []string{"/fake/keys/with space"}},
 		{"ProxyCommand ssh -W %h:%p x # trailing", "ProxyCommand", []string{"ssh", "-W", "%h:%p", "x"}},
+		{"HostName web.example.test\r", "HostName", []string{"web.example.test"}}, // CRLF files
+		{"# comment with \x1b inside", "", nil},
 	}
 	for _, tt := range tests {
 		kw, args, err := split(tt.line)
@@ -236,7 +256,7 @@ func TestSplit(t *testing.T) {
 }
 
 func FuzzImportSSHConfig(f *testing.F) {
-	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf"} {
+	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf", "tags.conf"} {
 		b, err := fs.ReadFile(fixtures, name)
 		if err != nil {
 			f.Fatal(err)
@@ -251,6 +271,19 @@ func FuzzImportSSHConfig(f *testing.F) {
 		for _, h := range res.Hosts {
 			if h.Address == "" || h.Name == "" {
 				t.Errorf("host with empty name or address: %+v", h)
+			}
+		}
+		printable := func(v string) bool {
+			return !strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) })
+		}
+		for _, h := range res.Hosts {
+			if !printable(h.Name) || !printable(h.Address) {
+				t.Errorf("non-printable name or address: %q %q", h.Name, h.Address)
+			}
+			for _, tag := range h.Tags {
+				if tag == "" || len([]rune(tag)) > 64 || strings.ContainsAny(tag, ", \t") {
+					t.Errorf("invalid tag %q on %s", tag, h.Name)
+				}
 			}
 		}
 		for _, w := range res.Warnings {

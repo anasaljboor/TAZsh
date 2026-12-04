@@ -9,9 +9,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -70,6 +73,9 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 			continue
 		}
 		key := strings.ToLower(kw)
+		if len(args) == 0 && key != "tag" { // an empty Tag is only a warning (spec 003)
+			return nil, fmt.Errorf("import ssh config: line %d: %s needs a value", n, kw)
+		}
 
 		switch key {
 		case "include":
@@ -103,6 +109,10 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		}
 
 		if skipping {
+			continue
+		}
+		if key == "tag" && cur >= 0 { // several Tag lines are all kept, so not first-wins
+			addTag(&res.Hosts[cur], args, n, warn)
 			continue
 		}
 		if seenKW[key] {
@@ -236,12 +246,40 @@ func dropJumpLoops(res *ImportResult, jumps []pendingJump, warn func(int, string
 	}
 }
 
+const maxTagLen = 64
+
+// addTag appends the value of a Tag line to h.Tags, once. An invalid value is
+// warned about and dropped; the host is still imported.
+func addTag(h *core.Host, args []string, line int, warn func(int, string, ...any)) {
+	if len(args) > 1 {
+		// ponytail: lists are not parsed (OpenSSH's Tag takes one value); upgrade if real configs need it.
+		warn(line, "Host %s: Tag takes one value, got %d; not imported", h.Name, len(args))
+		return
+	}
+	var tag string
+	if len(args) == 1 {
+		tag = strings.TrimSpace(args[0])
+	}
+	switch {
+	case tag == "":
+		warn(line, "Host %s: empty Tag; not imported", h.Name)
+	case utf8.RuneCountInString(tag) > maxTagLen:
+		warn(line, "Host %s: Tag longer than %d characters; not imported", h.Name, maxTagLen)
+	case strings.Contains(tag, ","):
+		warn(line, "Host %s: Tag %q contains a comma; not imported", h.Name, tag)
+	case strings.ContainsFunc(tag, unicode.IsSpace):
+		warn(line, "Host %s: Tag %q contains whitespace; not imported", h.Name, tag)
+	case !slices.Contains(h.Tags, tag):
+		h.Tags = append(h.Tags, tag)
+	}
+}
+
 func hostID(alias string) string { return "host:" + alias }
 
 // split parses one config line the way OpenSSH does: a keyword, optional
 // whitespace or '=', then arguments separated by whitespace. Double quotes
 // group an argument and an unquoted '#' starts a comment.
-// It returns an empty keyword for blank and comment lines.
+// It returns an empty keyword for blank and comment lines, and no args for a bare keyword.
 func split(line string) (kw string, args []string, err error) {
 	s := strings.TrimSpace(line)
 	if s == "" || s[0] == '#' {
@@ -280,8 +318,12 @@ func split(line string) (kw string, args []string, err error) {
 			i += j
 		}
 	}
-	if len(args) == 0 {
-		return "", nil, fmt.Errorf("%s needs a value", kw)
+	// Values end up in the database and on the terminal (ls, warnings); a control
+	// character there could clear the screen or worse. Comments are never printed.
+	for _, v := range append([]string{kw}, args...) {
+		if strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return "", nil, fmt.Errorf("%q contains a control or other non-printable character", v)
+		}
 	}
 	return kw, args, nil
 }
