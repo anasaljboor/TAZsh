@@ -40,6 +40,7 @@ func TestUsage(t *testing.T) {
 		{[]string{"import"}, 2},
 		{[]string{"import", "a", "b"}, 2},
 		{[]string{"import", "--bogus", fixture}, 2},
+		{[]string{"import", "--group", "", fixture}, 2},
 		{[]string{"ls", "extra"}, 2},
 		{[]string{"version"}, 0},
 		{[]string{"import", "testdata/missing.conf"}, 1},

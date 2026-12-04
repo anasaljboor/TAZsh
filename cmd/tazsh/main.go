@@ -73,7 +73,7 @@ func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	group := fs.String("group", "Imported", "target top-level group")
 	update := fs.Bool("update", false, "overwrite changed hosts instead of skipping them")
 	dryRun := fs.Bool("dry-run", false, "print the report, save nothing")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 1 {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *group == "" {
 		return errUsage
 	}
 	file := fs.Arg(0)
