@@ -107,6 +107,11 @@ func TestImportSSHConfig(t *testing.T) {
 			},
 		},
 		{
+			file:  "bad_names.conf", // names the catalog cannot hold are skipped, not fatal (spec 004)
+			hosts: []hostView{{Name: "ok", Address: "10.0.0.3"}},
+			warns: []wantWarn{{2, "'/'"}, {4, "128"}},
+		},
+		{
 			file: "jump_loop.conf", // loops are dropped with a warning; d jumps through c, which no longer jumps
 			hosts: []hostView{
 				{Name: "a", Address: "10.0.0.1"},
@@ -256,7 +261,7 @@ func TestSplit(t *testing.T) {
 }
 
 func FuzzImportSSHConfig(f *testing.F) {
-	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf", "tags.conf"} {
+	for _, name := range []string{"simple.conf", "shared_identity.conf", "jump.conf", "jump_loop.conf", "skips.conf", "tags.conf", "bad_names.conf"} {
 		b, err := fs.ReadFile(fixtures, name)
 		if err != nil {
 			f.Fatal(err)

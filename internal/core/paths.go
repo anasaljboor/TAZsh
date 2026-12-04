@@ -62,8 +62,8 @@ func LookupIdentity(c *Catalog, ref string) (string, error) {
 		func(i Identity) string { return i.Name })
 }
 
-// lookup matches ref against IDs first, then against display paths (a bare
-// name is a one-segment path), exactly and case-sensitively.
+// lookup matches ref against IDs first, then against names and display paths,
+// exactly and case-sensitively.
 func lookup[T any](kind, ref string, m map[string]T, path func(id string) string, name func(T) string) (string, error) {
 	if _, ok := m[ref]; ok {
 		return ref, nil
@@ -76,7 +76,8 @@ func lookup[T any](kind, ref string, m map[string]T, path func(id string) string
 
 	var matches []string
 	for _, id := range slices.Sorted(maps.Keys(m)) {
-		if (len(parts) == 1 && name(m[id]) == parts[0]) || (len(parts) > 1 && path(id) == want) {
+		// The whole ref as a name too: identity names may contain '/' (host and group names cannot).
+		if name(m[id]) == strings.TrimSpace(ref) || (len(parts) > 1 && path(id) == want) {
 			matches = append(matches, id)
 		}
 	}

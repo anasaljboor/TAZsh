@@ -28,17 +28,9 @@ func Validate(c *Catalog) error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
-	// Group and host names show up in paths ("acme / prod / db-1") and lookups.
 	name := func(kind, id, n string) {
-		switch {
-		case strings.TrimSpace(n) == "":
-			add("%s %q: empty name", kind, id)
-		case utf8.RuneCountInString(n) > maxNameLen:
-			add("%s %q: name longer than %d characters", kind, id, maxNameLen)
-		case strings.Contains(n, "/"):
-			add("%s %q: name %q contains '/'", kind, id, n)
-		case strings.ContainsFunc(n, unicode.IsControl):
-			add("%s %q: name %q contains a control character", kind, id, n)
+		if err := CheckName(n); err != nil {
+			add("%s %q: %w", kind, id, err)
 		}
 	}
 	// Names are unique per parent (top level counts as one parent); first ID seen per parent+name.
@@ -132,4 +124,20 @@ func Validate(c *Catalog) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// CheckName reports whether n can name a host or group: 1-128 characters, not
+// blank, no '/' (the path separator) and no control characters.
+func CheckName(n string) error {
+	switch {
+	case strings.TrimSpace(n) == "":
+		return errors.New("empty name")
+	case utf8.RuneCountInString(n) > maxNameLen:
+		return fmt.Errorf("name longer than %d characters", maxNameLen)
+	case strings.Contains(n, "/"):
+		return fmt.Errorf("name %q contains '/'", n)
+	case strings.ContainsFunc(n, unicode.IsControl):
+		return fmt.Errorf("name %q contains a control character", n)
+	}
+	return nil
 }

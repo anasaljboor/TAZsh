@@ -27,6 +27,7 @@ func acme() *Catalog {
 			{ID: "i_1", Name: "key", KeyRef: "/fake/keys/1"},
 			{ID: "i_2", Name: "dup", KeyRef: "/fake/keys/2"},
 			{ID: "i_3", Name: "dup", KeyRef: "/fake/keys/3"},
+			{ID: "i_4", Name: "work/laptop", KeyRef: "/fake/keys/4"}, // identity names may contain '/'
 		},
 	)
 }
@@ -71,6 +72,7 @@ func TestLookup(t *testing.T) {
 		{"identity by name", LookupIdentity, "key", "i_1", nil, nil},
 		{"identity by ID", LookupIdentity, "i_3", "i_3", nil, nil},
 		{"identity name twice", LookupIdentity, "dup", "", ErrAmbiguous, []string{"i_2", "i_3"}},
+		{"identity name with slash", LookupIdentity, "work/laptop", "i_4", nil, nil},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
