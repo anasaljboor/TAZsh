@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -193,12 +194,14 @@ func (st *authState) keyboardMethod() ssh.AuthMethod {
 		return nil
 	}
 	return ssh.RetryableAuthMethod(ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
-		if name != "" || instruction != "" {
-			_, _ = st.a.Prompter.Prompt(strings.TrimSpace(name+"\n"+instruction)+"\n", false)
+		// The server writes this text: name the hop, so a jump host cannot ask for the target's password.
+		who := "(" + st.a.User + "@" + st.a.Host + ") "
+		if text := strings.TrimSpace(name + "\n" + instruction); text != "" {
+			st.a.Prompter.Notice(who + escape(text, true) + "\n")
 		}
 		answers := make([]string, len(questions))
 		for i, q := range questions {
-			b, err := st.a.Prompter.Prompt(q, !echos[i])
+			b, err := st.a.Prompter.Prompt(who+escape(q, false), !echos[i])
 			if err != nil {
 				return nil, fmt.Errorf("keyboard-interactive: %w", err)
 			}
@@ -207,6 +210,25 @@ func (st *authState) keyboardMethod() ssh.AuthMethod {
 		}
 		return answers, nil
 	}), maxSecretTries)
+}
+
+// escape shows control and format characters in server text as \xNN or \uNNNN, so
+// the server cannot move the cursor, rewrite the screen or talk to the terminal.
+func escape(s string, keepNewlines bool) string {
+	var b strings.Builder
+	for _, r := range strings.ToValidUTF8(s, "\uFFFD") {
+		switch {
+		case r == '\n' && keepNewlines:
+			b.WriteRune(r)
+		case unicode.IsControl(r):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case unicode.Is(unicode.Cf, r): // e.g. U+202E, which reverses the text after it
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func (st *authState) passwordMethod() ssh.AuthMethod {

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -249,11 +250,29 @@ func TestPasswordFallback(t *testing.T) {
 func TestKeyboardInteractive(t *testing.T) {
 	ts := sshxtest.New(t, sshxtest.Options{Keyboard: "424242"})
 	p := &fakePrompter{interactive: true, answers: []string{"424242"}}
-	if _, err := login(t, ts, Auth{User: "u", Prompter: p}, "true"); err != nil {
+	if _, err := login(t, ts, Auth{User: "u", Host: "h", Prompter: p}, "true"); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.asked) != 1 || p.asked[0] != "Code: " {
+	if len(p.asked) != 1 || p.asked[0] != "(u@h) Code: " {
 		t.Errorf("asked = %q", p.asked)
+	}
+}
+
+// Server text is escaped and names the hop that sent it, so a jump host can neither
+// drive the terminal nor pass its question off as the target's. The instruction is
+// shown without reading a line.
+func TestKeyboardInteractiveServerText(t *testing.T) {
+	ts := sshxtest.New(t, sshxtest.Options{Keyboard: "424242",
+		Instruction: "\x1b[2JEnter your\npassword", Question: "\x1b]0;x\x07\nPassword for alice@db-1: "})
+	p := &fakePrompter{interactive: true, answers: []string{"424242"}}
+	if _, err := login(t, ts, Auth{User: "u", Host: "bastion", Prompter: p}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{`(u@bastion) \x1b]0;x\x07\x0aPassword for alice@db-1: `}; !slices.Equal(p.asked, want) {
+		t.Errorf("asked = %q, want %q", p.asked, want)
+	}
+	if want := []string{"(u@bastion) \\x1b[2JEnter your\npassword\n"}; !slices.Equal(p.told, want) {
+		t.Errorf("told = %q, want %q", p.told, want)
 	}
 }
 
