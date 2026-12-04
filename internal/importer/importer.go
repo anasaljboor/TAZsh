@@ -65,6 +65,10 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 	sc := bufio.NewScanner(r)
 	n := 1
 	for ; sc.Scan(); n++ {
+		// A key file passed by mistake is refused before any of it can reach a message.
+		if strings.Contains(sc.Text(), "-----BEGIN") {
+			return nil, fmt.Errorf("import ssh config: line %d: looks like a private key, not an ssh config", n)
+		}
 		kw, args, err := split(sc.Text())
 		if err != nil {
 			return nil, fmt.Errorf("import ssh config: line %d: %w", n, err)
@@ -74,7 +78,8 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		}
 		key := strings.ToLower(kw)
 		if len(args) == 0 && key != "tag" { // an empty Tag is only a warning (spec 003)
-			return nil, fmt.Errorf("import ssh config: line %d: %s needs a value", n, kw)
+			// The keyword is not echoed: on a key file passed by mistake it is a line of the key.
+			return nil, fmt.Errorf("import ssh config: line %d: keyword without a value", n)
 		}
 
 		switch key {
@@ -316,9 +321,10 @@ func split(line string) (kw string, args []string, err error) {
 	}
 	// Values end up in the database and on the terminal (ls, warnings); a control
 	// character there could clear the screen or worse. Comments are never printed.
+	// The error does not quote the value: binary input may be key material.
 	for _, v := range append([]string{kw}, args...) {
 		if strings.ContainsFunc(v, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			return "", nil, fmt.Errorf("%q contains a control or other non-printable character", v)
+			return "", nil, errors.New("control or other non-printable character")
 		}
 	}
 	return kw, args, nil

@@ -334,3 +334,23 @@ func TestFixturesStillValidAfterMerge(t *testing.T) {
 		}
 	}
 }
+
+func TestKeyMaterialNeverEchoed(t *testing.T) {
+	// A fake PEM body: shaped like a key line (no space, tab or '='), never a real key.
+	body := strings.Repeat("QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVpTRUNSRVQ", 2)[:64]
+	for name, in := range map[string]string{
+		"pem private key": "-----BEGIN PRIVATE KEY-----\n" + body + "\n-----END PRIVATE KEY-----\n",
+		"body only":       body + "\n",
+		"binary key":      "Host a\n  User " + body + "\x01\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ImportSSHConfig(strings.NewReader(in), "Imported")
+			if err == nil {
+				t.Fatal("want error")
+			}
+			if strings.Contains(err.Error(), body[:16]) || !strings.Contains(err.Error(), "line ") {
+				t.Errorf("error echoes the input or lacks the line: %v", err)
+			}
+		})
+	}
+}
