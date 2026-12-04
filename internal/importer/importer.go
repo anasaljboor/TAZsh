@@ -45,7 +45,8 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 	if groupName == "" {
 		return nil, errors.New("import ssh config: empty group name")
 	}
-	// ponytail: IDs are derived from names; switch to store-generated IDs when imports merge into a catalog.
+	// IDs here (group:, host:, identity:) are temporary by design: core.MergeImport
+	// replaces every one with a core.NewID before anything is stored.
 	group := core.Group{ID: "group:" + groupName, Name: groupName}
 	res := &ImportResult{Groups: []core.Group{group}}
 	warn := func(line int, format string, a ...any) {
