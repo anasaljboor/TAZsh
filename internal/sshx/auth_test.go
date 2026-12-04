@@ -10,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -274,6 +276,61 @@ func TestKeyboardInteractiveServerText(t *testing.T) {
 	if want := []string{"(u@bastion) \\x1b[2JEnter your\npassword\n"}; !slices.Equal(p.told, want) {
 		t.Errorf("told = %q, want %q", p.told, want)
 	}
+}
+
+// A stalled agent is given up after Timeout, and the key file still logs in.
+func TestStalledAgentTimesOut(t *testing.T) {
+	id, s, _ := keyFile(t, t.TempDir(), "k", "")
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
+	done := make(chan error, 1)
+	go func() {
+		_, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: stalledAgent(t), Timeout: 200 * time.Millisecond}, "true")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("err = %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("login hung on a stalled agent")
+	}
+}
+
+// stalledAgent accepts connections and never answers.
+func stalledAgent(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "ag")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	ln, err := net.Listen("unix", filepath.Join(dir, "a.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var conns []net.Conn
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			_ = c.Close()
+		}
+	})
+	return ln.Addr().String()
 }
 
 func TestThreePasswordTriesThenStop(t *testing.T) {

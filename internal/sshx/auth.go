@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"golang.org/x/crypto/ssh"
@@ -30,7 +31,10 @@ type Auth struct {
 	Identity    *core.Identity // nil: no key file
 	AgentSocket string         // SSH_AUTH_SOCK; "" = no agent
 	Prompter    Prompter       // nil or not interactive: no passphrase or password prompts
+	Timeout     time.Duration  // for the ssh-agent's replies; 0 = 10s
 }
+
+const defaultAgentTimeout = 10 * time.Second
 
 // Methods returns the AuthCallback for one handshake, and done, which closes
 // the agent connection and clears key material. Call done after the handshake.
@@ -85,10 +89,17 @@ func (st *authState) agentMethod() ssh.AuthMethod {
 	if st.a.AgentSocket == "" {
 		return nil
 	}
-	conn, err := net.Dial("unix", st.a.AgentSocket)
+	timeout := st.a.Timeout
+	if timeout <= 0 {
+		timeout = defaultAgentTimeout
+	}
+	conn, err := net.DialTimeout("unix", st.a.AgentSocket, timeout)
 	if err != nil {
 		return nil // like OpenSSH: a dead agent socket is skipped
 	}
+	// Closing the hop's TCP connection does not end a read on this socket: without a
+	// deadline a stalled agent hangs the handshake past the timeout and Ctrl-C.
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	st.agentConn = conn
 	return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 		signers, err := agent.NewClient(conn).Signers()

@@ -37,7 +37,7 @@ type Client struct {
 	*ssh.Client               // the target
 	hops        []*ssh.Client // jump hosts, outermost first
 
-	stopCtx   func() bool
+	stopCtx   func() bool // guarded by mu: a cancel can close the client before Dial sets it
 	stopAlive chan struct{}
 	wg        sync.WaitGroup
 	closeOnce sync.Once
@@ -83,9 +83,11 @@ func Dial(ctx context.Context, cfg core.EffectiveConfig, opt Options) (*Client, 
 	}
 
 	c := &Client{Client: clients[len(clients)-1], hops: clients[:len(clients)-1], stopAlive: make(chan struct{})}
-	c.stopCtx = context.AfterFunc(ctx, func() { _ = c.Close() })
-	c.wg.Add(1)
+	c.wg.Add(1) // before the AfterFunc: a cancelled ctx runs Close, and its wg.Wait, at once
 	go c.keepAlive(opt.KeepAlive)
+	c.mu.Lock()
+	c.stopCtx = context.AfterFunc(ctx, func() { _ = c.Close() })
+	c.mu.Unlock()
 	return c, nil
 }
 
@@ -141,7 +143,7 @@ func dialHop(ctx context.Context, prev *ssh.Client, addr string, hop core.Effect
 		return nil, err
 	}
 	auth := Auth{User: hop.User, Host: opt.name(hop.HostID), Identity: hop.Identity,
-		AgentSocket: opt.AgentSocket, Prompter: pausing(opt.Prompter, timer, opt.Timeout)}
+		AgentSocket: opt.AgentSocket, Prompter: pausing(opt.Prompter, timer, opt.Timeout), Timeout: opt.Timeout}
 	cb, done := auth.Methods()
 	defer done()
 	sc, chans, reqs, err := ssh.NewClientConn(conn, addr, &ssh.ClientConfig{
@@ -231,7 +233,12 @@ func (c *Client) Err() error {
 // Close closes the target, then every jump host in reverse order.
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
-		c.stopCtx()
+		c.mu.Lock()
+		stop := c.stopCtx
+		c.mu.Unlock()
+		if stop != nil {
+			stop()
+		}
 		close(c.stopAlive)
 		var errs []error
 		closeOne := func(h *ssh.Client) {
