@@ -254,3 +254,24 @@ func mustRead(t *testing.T, path string) []byte {
 	}
 	return b
 }
+
+func TestLoadRejectsCatalogEditedOutsideTazsh(t *testing.T) {
+	for name, edit := range map[string]string{
+		"escape in group name": `UPDATE "groups" SET name = 'Top' || char(27) || ']52;c;eA==' || char(7) WHERE id = 'g_top'`,
+		"group cycle":          `UPDATE "groups" SET parent_id = 'g_mid' WHERE id = 'g_top'`,
+		"escape in default user": `UPDATE defaults SET user = 'me' || char(27) || '[2J'`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := open(t)
+			if _, err := s.Save(ctx, full(), defaults, 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, edit); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, _, err := s.Load(ctx); err == nil || !strings.Contains(err.Error(), "changed outside tazsh") {
+				t.Errorf("Load: err = %v, want a changed-outside-tazsh error", err)
+			}
+		})
+	}
+}

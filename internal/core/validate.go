@@ -48,7 +48,18 @@ func Validate(c *Catalog) error {
 	}
 	groupNames, hostNames := map[slot]string{}, map[slot]string{}
 
+	text := func(kind, id, field, v string) {
+		if err := CheckText(v); err != nil {
+			add("%s %q: %s %w", kind, id, field, err)
+		}
+	}
 	refs := func(kind, id string, s Settings) {
+		if s.User != nil {
+			text(kind, id, "user", *s.User)
+		}
+		if s.Env != nil && !slices.Contains([]Env{"", "dev", "staging", "prod"}, *s.Env) {
+			add("%s %q: unknown env %q", kind, id, *s.Env)
+		}
 		if s.IdentityID != nil {
 			if _, ok := c.Identities[*s.IdentityID]; !ok {
 				add("%s %q: unknown identity %q", kind, id, *s.IdentityID)
@@ -69,8 +80,14 @@ func Validate(c *Catalog) error {
 		if ident.Name == "" {
 			add("identity %q: empty name", id)
 		}
+		text("identity", id, "name", ident.Name)
+		if ident.Username != nil {
+			text("identity", id, "user", *ident.Username)
+		}
 		if err := CheckKeyRef(ident.KeyRef); err != nil {
 			add("identity %q: %w", id, err)
+		} else {
+			text("identity", id, "key", ident.KeyRef)
 		}
 	}
 
@@ -101,6 +118,12 @@ func Validate(c *Catalog) error {
 		unique("host", id, h.GroupID, h.Name, hostNames)
 		if h.Address == "" {
 			add("host %q: empty address", id)
+		}
+		text("host", id, "address", h.Address)
+		for _, tag := range h.Tags {
+			if err := CheckTag(tag); err != nil {
+				add("host %q: %w", id, err)
+			}
 		}
 		if h.GroupID != nil {
 			if _, ok := c.Groups[*h.GroupID]; !ok {
@@ -136,6 +159,15 @@ func CheckName(n string) error {
 		return fmt.Errorf("name %q is not valid UTF-8", n)
 	case strings.ContainsFunc(n, unicode.IsControl):
 		return fmt.Errorf("name %q contains a control character", n)
+	}
+	return nil
+}
+
+// CheckText reports whether s can be stored and printed: valid UTF-8 and no
+// control characters, which a terminal could act on. Its error never contains s.
+func CheckText(s string) error {
+	if !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
+		return errors.New("contains invalid UTF-8 or a control character")
 	}
 	return nil
 }

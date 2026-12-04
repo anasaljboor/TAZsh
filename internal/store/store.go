@@ -206,6 +206,15 @@ func (s *Store) Load(ctx context.Context) (*core.Catalog, core.Defaults, Revisio
 	if err != nil {
 		return nil, core.Defaults{}, 0, fmt.Errorf("load %s: %w", s.path, err)
 	}
+	// Save validated what it wrote, but the file may have been changed since (a restored
+	// backup, a synced folder); the CLI relies on a valid catalog (bounded walks, safe output).
+	err = core.Validate(c)
+	if e := core.CheckText(d.User); e != nil {
+		err = errors.Join(err, fmt.Errorf("default user %w", e))
+	}
+	if err != nil {
+		return nil, core.Defaults{}, 0, fmt.Errorf("load %s: the database was changed outside tazsh and is not valid: %w", s.path, err)
+	}
 	return c, d, rev, nil
 }
 

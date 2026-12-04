@@ -93,7 +93,7 @@ func groupEdit(args []string, stdout io.Writer) error {
 			if err != nil {
 				return "", fmt.Errorf("--parent: %w", err)
 			}
-			// Validate would report a cycle too; this says it in the user's terms.
+			// Validate would report a cycle too; this says it in the user's terms. Load validated c, so the walk ends.
 			for p := &pid; p != nil; p = c.Groups[*p].ParentID {
 				if *p == id {
 					return "", fmt.Errorf("cannot move group %s under %s: that group is inside it",
@@ -169,7 +169,7 @@ func groupLs(stdout io.Writer) error {
 		slices.SortFunc(gs, func(a, b core.Group) int { return strings.Compare(a.Name, b.Name) })
 		for _, g := range gs {
 			fmt.Fprintf(stdout, "%s%s  (%s)\n", indent, g.Name, plural(hosts[g.ID], "host"))
-			walk(g.ID, indent+"  ") // validated on save: no cycles
+			walk(g.ID, indent+"  ") // Load validates the catalog: no cycles
 		}
 	}
 	walk("", "")

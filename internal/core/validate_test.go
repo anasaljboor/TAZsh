@@ -102,6 +102,15 @@ func TestValidate(t *testing.T) {
 			c.Groups["ctl"] = Group{ID: "ctl", Name: "a\x1bb"}
 			c.Groups["c1"] = Group{ID: "c1", Name: "a\x9b2Jb"} // raw 8-bit CSI: invalid UTF-8
 		}, []string{`host "slash"`, `host "blank"`, `host "long"`, `group "ctl"`, `group "c1"`}},
+		{"control characters or invalid UTF-8 in stored text", func(c *Catalog) {
+			c.Hosts["addr"] = Host{ID: "addr", Name: "addr", Address: "10.0.0.1\x1b[2J"}
+			c.Hosts["tag"] = Host{ID: "tag", Name: "tag", Address: "x", Tags: []string{"t\xff"}}
+			c.Hosts["env"] = Host{ID: "env", Name: "env", Address: "x", Settings: Settings{Env: ptr(Env("live"))}}
+			c.Groups["user"] = Group{ID: "user", Name: "user", Settings: Settings{User: ptr("u\x9b0m")}}
+			c.Identities["iname"] = Identity{ID: "iname", Name: "k\x07", KeyRef: "/fake/k"}
+			c.Identities["iuser"] = Identity{ID: "iuser", Name: "k2", Username: ptr("u\x1b"), KeyRef: "/fake/k2"}
+			c.Identities["iref"] = Identity{ID: "iref", Name: "k3", KeyRef: "/fake/k\x1b]52;c;x\x07"}
+		}, []string{`host "addr"`, `host "tag"`, `host "env"`, `group "user"`, `identity "iname"`, `identity "iuser"`, `identity "iref"`}},
 		{"jump cycle only Resolve can see", func(c *Catalog) {
 			b := c.Hosts["bastion"]
 			b.Settings.JumpHostID = ptr("web")
