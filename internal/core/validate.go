@@ -1,0 +1,104 @@
+package core
+
+import (
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+)
+
+const maxKeyRefLen = 4096
+
+// NewID returns a new opaque ID: kind ("h", "g" or "i"), "_", then 26 random
+// lowercase base32 characters (128 bits from crypto/rand).
+func NewID(kind string) string {
+	return kind + "_" + strings.ToLower(rand.Text())
+}
+
+// Validate checks the whole catalog, so nothing is stored that Resolve would
+// reject. It returns every problem at once, each naming the IDs involved.
+func Validate(c *Catalog) error {
+	var errs []error
+	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	refs := func(kind, id string, s Settings) {
+		if s.IdentityID != nil {
+			if _, ok := c.Identities[*s.IdentityID]; !ok {
+				add("%s %q: unknown identity %q", kind, id, *s.IdentityID)
+			}
+		}
+		if s.JumpHostID != nil {
+			if _, ok := c.Hosts[*s.JumpHostID]; !ok {
+				add("%s %q: unknown jump host %q", kind, id, *s.JumpHostID)
+			}
+		}
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(c.Identities)) {
+		ident := c.Identities[id]
+		if ident.ID != id {
+			add("identity %q: stored under key %q", ident.ID, id)
+		}
+		if ident.Name == "" {
+			add("identity %q: empty name", id)
+		}
+		// Never echo KeyRef: if this check fails it may hold a private key.
+		switch {
+		case strings.Contains(ident.KeyRef, "-----BEGIN"):
+			add("identity %q: KeyRef holds key material, only a path or reference is allowed", id)
+		case len(ident.KeyRef) > maxKeyRefLen:
+			add("identity %q: KeyRef longer than %d bytes", id, maxKeyRefLen)
+		}
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(c.Groups)) {
+		g := c.Groups[id]
+		if g.ID != id {
+			add("group %q: stored under key %q", g.ID, id)
+		}
+		if g.Name == "" {
+			add("group %q: empty name", id)
+		}
+		if g.ParentID != nil {
+			if _, ok := c.Groups[*g.ParentID]; !ok {
+				add("group %q: unknown parent group %q", id, *g.ParentID)
+			} else if _, err := chain(c, Host{GroupID: &id}); err != nil {
+				// Walked from every group, not only from hosts, so cycles in empty groups are found too.
+				add("group %q: %w", id, err)
+			}
+		}
+		refs("group", id, g.Settings)
+	}
+
+	for _, id := range slices.Sorted(maps.Keys(c.Hosts)) {
+		h := c.Hosts[id]
+		if h.ID != id {
+			add("host %q: stored under key %q", h.ID, id)
+		}
+		if h.Name == "" {
+			add("host %q: empty name", id)
+		}
+		if h.Address == "" {
+			add("host %q: empty address", id)
+		}
+		if h.GroupID != nil {
+			if _, ok := c.Groups[*h.GroupID]; !ok {
+				add("host %q: unknown group %q", id, *h.GroupID)
+			}
+		}
+		refs("host", id, h.Settings)
+	}
+
+	// Resolve finds what the checks above cannot (jump cycles and depth); run it
+	// only on a structurally sound catalog so each problem is reported once.
+	if len(errs) == 0 {
+		for _, id := range slices.Sorted(maps.Keys(c.Hosts)) {
+			if _, err := Resolve(c, id, Defaults{}); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
