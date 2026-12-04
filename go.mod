@@ -3,6 +3,7 @@ module github.com/anasaljboor/tazsh
 go 1.26.6
 
 require (
+	github.com/creack/pty v1.1.24
 	github.com/gliderlabs/ssh v0.3.8
 	golang.org/x/crypto v0.59.0
 	golang.org/x/term v0.48.0
