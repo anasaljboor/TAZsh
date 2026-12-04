@@ -26,8 +26,9 @@ type IO struct {
 }
 
 // Run starts a login shell (command "") or runs command, and returns the
-// remote exit status. A shell always gets a remote terminal; a command only
-// when pty is set, so its stdout and stderr stay separate otherwise.
+// remote exit status. A remote terminal is requested when pty is set, or for
+// a shell when the local side is a terminal: like OpenSSH, piped input to a
+// shell gets no terminal, so it is not echoed back with \r\n line endings.
 // A command killed by a signal returns 255 and an error saying so;
 // a lost connection returns 1 and an error.
 func (c *Client) Run(ctx context.Context, command string, pty bool, sio IO) (int, error) {
@@ -43,7 +44,7 @@ func (c *Client) Run(ctx context.Context, command string, pty bool, sio IO) (int
 	if local {
 		fd = int(sio.Term.Fd()) //nolint:gosec // a file descriptor fits in an int
 	}
-	if command == "" || pty {
+	if pty || (command == "" && local) {
 		w, h := 80, 24
 		if local {
 			if cw, ch, err := term.GetSize(fd); err == nil {

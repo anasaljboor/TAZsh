@@ -39,24 +39,18 @@ func TestRunCommand(t *testing.T) {
 	}
 }
 
-func TestRunShellGetsTerminal(t *testing.T) {
+func TestRunShellWithPipedInput(t *testing.T) {
 	c := dialTo(t, func(s glider.Session) {
-		p, _, ok := s.Pty()
-		_, _ = fmt.Fprintf(s, "%v %s %dx%d", ok, p.Term, p.Window.Width, p.Window.Height)
+		_, _, ok := s.Pty()
+		_, _ = fmt.Fprintf(s, "terminal %v", ok)
 		_ = s.Exit(0)
 	})
 	var out bytes.Buffer
-	for _, tt := range []struct{ termType, want string }{
-		{"", "true xterm-256color 80x24"},
-		{"vt100", "true vt100 80x24"},
-	} {
-		out.Reset()
-		if code, err := c.Run(context.Background(), "", false, IO{Stdout: &out, TermType: tt.termType}); code != 0 || err != nil {
-			t.Fatalf("code %d, err %v", code, err)
-		}
-		if out.String() != tt.want {
-			t.Errorf("TERM %q: remote saw %q, want %q", tt.termType, out.String(), tt.want)
-		}
+	if code, err := c.Run(context.Background(), "", false, IO{Stdin: strings.NewReader("uptime\n"), Stdout: &out}); code != 0 || err != nil {
+		t.Fatalf("code %d, err %v", code, err)
+	}
+	if out.String() != "terminal false" {
+		t.Errorf("remote saw %q", out.String())
 	}
 }
 
