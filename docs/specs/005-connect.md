@@ -45,8 +45,9 @@ This is the first code that reads key files and talks to the network. The securi
 
 Per hop, using that hop's resolved user and identity:
 
-1. **ssh-agent** if `SSH_AUTH_SOCK` is set: offer the agent's keys. If the hop has an identity and the agent holds
-   the matching public key, offer that one first.
+1. **ssh-agent** if `SSH_AUTH_SOCK` is set: offer the agent's keys. If the hop has an identity whose public key
+   (`KEYREF.pub`) can be read, offer only the agent key that matches it, like OpenSSH's `IdentitiesOnly`: other
+   agent keys would use up the server's `MaxAuthTries` before the key file is tried (decided 2026-12-04).
 2. **Identity key file** (`KeyRef`, `~` expanded at connect time): read only when the server asks for public-key auth
    and the agent could not satisfy it. Encrypted key → prompt `Passphrase for <keyref>:` (no echo, `x/term`).
    Missing file → clear error naming the identity and path.
@@ -105,7 +106,8 @@ Unit (in-process `gliderlabs/ssh` servers, temp dirs, fake keys generated in the
 - direct connect with an unencrypted key file → shell command output and exit code
 - encrypted key: correct passphrase via test `Prompter` → ok; three wrong → error, no key bytes in the error text
 - agent: keys from an in-test `agent.NewKeyring` served on a temp unix socket → ok without reading the key file
-- identity's public key in the agent → offered first (server logs attempt order)
+- identity's public key in the agent → only that key is offered (server logs attempt order); not in the agent → no
+  agent key is offered, the key file logs in
 - password fallback via `Prompter` → ok; non-interactive → refused, no prompt
 - jump chain of two in-process servers (with `direct-tcpip` enabled) → reaches the target; each hop uses its own user
 - error on hop 2 → message names hop 2

@@ -77,7 +77,9 @@ func (st *authState) done() {
 
 func (st *authState) interactive() bool { return st.a.Prompter != nil && st.a.Prompter.Interactive() }
 
-// agentMethod offers the agent's keys, the identity's own key first when the agent holds it.
+// agentMethod offers the agent's keys. When the identity's public key is known it offers only that
+// key (like OpenSSH's IdentitiesOnly): other agent keys would use up the server's MaxAuthTries
+// before the key file is tried.
 func (st *authState) agentMethod() ssh.AuthMethod {
 	if st.a.AgentSocket == "" {
 		return nil
@@ -93,22 +95,14 @@ func (st *authState) agentMethod() ssh.AuthMethod {
 			return nil, fmt.Errorf("ssh-agent: %w", err)
 		}
 		if pub := st.identityPublicKey(); pub != nil {
-			slices.SortStableFunc(signers, func(x, y ssh.Signer) int {
-				return boolRank(!bytes.Equal(x.PublicKey().Marshal(), pub)) - boolRank(!bytes.Equal(y.PublicKey().Marshal(), pub))
-			})
+			signers = slices.DeleteFunc(signers, func(s ssh.Signer) bool { return !bytes.Equal(s.PublicKey().Marshal(), pub) })
 		}
 		return signers, nil
 	})
 }
 
-func boolRank(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // identityPublicKey reads KEYREF.pub: public, so it can be read before the agent is tried.
+// nil when there is no identity or no readable .pub: then every agent key is offered.
 func (st *authState) identityPublicKey() []byte {
 	if st.a.Identity == nil {
 		return nil

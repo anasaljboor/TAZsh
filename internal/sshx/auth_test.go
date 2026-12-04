@@ -192,7 +192,7 @@ func TestAgentWithoutReadingKeyFile(t *testing.T) {
 	}
 }
 
-func TestAgentOffersIdentityKeyFirst(t *testing.T) {
+func TestAgentOffersOnlyIdentityKey(t *testing.T) {
 	other, mine := agentKey(t), agentKey(t)
 	dir := t.TempDir()
 	id := &core.Identity{Name: "mine", KeyRef: filepath.Join(dir, "mine")}
@@ -205,7 +205,20 @@ func TestAgentOffersIdentityKeyFirst(t *testing.T) {
 	}
 	tried, _, _ := ts.Snapshot()
 	if len(tried) != 1 || !bytes.Equal(tried[0], mine.PublicKey().Marshal()) {
-		t.Errorf("server saw %d keys, first is the identity's: %v", len(tried), len(tried) > 0 && bytes.Equal(tried[0], mine.PublicKey().Marshal()))
+		t.Errorf("server saw %d keys, want only the identity's", len(tried))
+	}
+}
+
+func TestAgentOtherKeysNotOffered(t *testing.T) {
+	// The identity's key is not in the agent: its other keys must not use up the server's tries.
+	id, s, _ := keyFile(t, t.TempDir(), "k", "")
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
+	sock := serveAgent(t, agentKey(t), agentKey(t), agentKey(t))
+	if _, err := login(t, ts, Auth{User: "u", Identity: id, AgentSocket: sock}, "true"); err != nil {
+		t.Fatal(err)
+	}
+	if tried, _, _ := ts.Snapshot(); len(tried) != 1 || !bytes.Equal(tried[0], s.PublicKey().Marshal()) {
+		t.Errorf("server saw %d keys, want only the identity's", len(tried))
 	}
 }
 
