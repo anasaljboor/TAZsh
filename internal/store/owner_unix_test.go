@@ -21,8 +21,9 @@ func (foreignFile) IsDir() bool        { return false }
 func (foreignFile) Sys() any           { return &syscall.Stat_t{Uid: uint32(os.Getuid()) + 1} } //nolint:gosec // test uid, no overflow in practice
 
 func TestForeignOwnerGetsChownHint(t *testing.T) {
-	err := checkOwner("/x/tazsh.db", foreignFile{})
-	if err == nil || !strings.Contains(err.Error(), "sudo chown $USER /x/tazsh.db") {
+	// A space, as in the default macOS path: the hint must still work when pasted into a shell.
+	err := checkOwner("/x/Application Support/tazsh.db", foreignFile{})
+	if err == nil || !strings.Contains(err.Error(), `sudo chown $USER "/x/Application Support/tazsh.db"`) {
 		t.Errorf("err = %v, want the chown hint", err)
 	}
 }

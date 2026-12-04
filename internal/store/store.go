@@ -156,7 +156,7 @@ func prepareDir(dir string) error {
 		return err
 	}
 	if fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("open %s: directory is writable by other users; run: chmod go-w %s", dir, dir)
+		return fmt.Errorf("open %s: directory is writable by other users; run: chmod go-w %q", dir, dir)
 	}
 	return nil
 }
