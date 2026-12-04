@@ -309,11 +309,15 @@ func TestForeignSchemaObjectsRefused(t *testing.T) {
 
 func TestSharedOrRedirectedPathRefused(t *testing.T) {
 	t.Run("directory writable by others", func(t *testing.T) {
-		dir := t.TempDir()
+		dir := filepath.Join(t.TempDir(), "Application Support") // a space: the hint must survive a paste
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
 		if err := os.Chmod(dir, 0o777); err != nil { //nolint:gosec // deliberately shared: Open must refuse it
 			t.Fatal(err)
 		}
-		if _, err := Open(filepath.Join(dir, "tazsh.db")); err == nil || !strings.Contains(err.Error(), "writable by other users") {
+		if _, err := Open(filepath.Join(dir, "tazsh.db")); err == nil || !strings.Contains(err.Error(), "writable by other users") ||
+			!strings.Contains(err.Error(), fmt.Sprintf("chmod go-w %q", dir)) {
 			t.Errorf("err = %v", err)
 		}
 	})
