@@ -21,6 +21,7 @@ var ErrNotInteractive = errors.New("not interactive: no terminal to ask on")
 type Prompter interface {
 	Interactive() bool
 	Prompt(msg string, secret bool) ([]byte, error)
+	Notice(msg string) // shows msg without asking anything
 }
 
 // TermPrompter asks on a terminal: the question goes to Out, the answer comes from In.
@@ -34,6 +35,13 @@ const maxAnswer = 1024
 // Interactive reports whether In is a terminal.
 func (p TermPrompter) Interactive() bool {
 	return p.In != nil && term.IsTerminal(int(p.In.Fd())) //nolint:gosec // a file descriptor fits in an int
+}
+
+// Notice prints msg when In is a terminal.
+func (p TermPrompter) Notice(msg string) {
+	if p.Interactive() {
+		fmt.Fprint(p.Out, msg)
+	}
 }
 
 // Prompt prints msg and reads one line; a secret line is read without echo.

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+	"unicode"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/agent"
@@ -29,7 +31,10 @@ type Auth struct {
 	Identity    *core.Identity // nil: no key file
 	AgentSocket string         // SSH_AUTH_SOCK; "" = no agent
 	Prompter    Prompter       // nil or not interactive: no passphrase or password prompts
+	Timeout     time.Duration  // for the ssh-agent's replies; 0 = 10s
 }
+
+const defaultAgentTimeout = 10 * time.Second
 
 // Methods returns the AuthCallback for one handshake, and done, which closes
 // the agent connection and clears key material. Call done after the handshake.
@@ -77,15 +82,24 @@ func (st *authState) done() {
 
 func (st *authState) interactive() bool { return st.a.Prompter != nil && st.a.Prompter.Interactive() }
 
-// agentMethod offers the agent's keys, the identity's own key first when the agent holds it.
+// agentMethod offers the agent's keys. When the identity's public key is known it offers only that
+// key (like OpenSSH's IdentitiesOnly): other agent keys would use up the server's MaxAuthTries
+// before the key file is tried.
 func (st *authState) agentMethod() ssh.AuthMethod {
 	if st.a.AgentSocket == "" {
 		return nil
 	}
-	conn, err := net.Dial("unix", st.a.AgentSocket)
+	timeout := st.a.Timeout
+	if timeout <= 0 {
+		timeout = defaultAgentTimeout
+	}
+	conn, err := net.DialTimeout("unix", st.a.AgentSocket, timeout)
 	if err != nil {
 		return nil // like OpenSSH: a dead agent socket is skipped
 	}
+	// Closing the hop's TCP connection does not end a read on this socket: without a
+	// deadline a stalled agent hangs the handshake past the timeout and Ctrl-C.
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	st.agentConn = conn
 	return ssh.PublicKeysCallback(func() ([]ssh.Signer, error) {
 		signers, err := agent.NewClient(conn).Signers()
@@ -93,22 +107,14 @@ func (st *authState) agentMethod() ssh.AuthMethod {
 			return nil, fmt.Errorf("ssh-agent: %w", err)
 		}
 		if pub := st.identityPublicKey(); pub != nil {
-			slices.SortStableFunc(signers, func(x, y ssh.Signer) int {
-				return boolRank(!bytes.Equal(x.PublicKey().Marshal(), pub)) - boolRank(!bytes.Equal(y.PublicKey().Marshal(), pub))
-			})
+			signers = slices.DeleteFunc(signers, func(s ssh.Signer) bool { return !bytes.Equal(s.PublicKey().Marshal(), pub) })
 		}
 		return signers, nil
 	})
 }
 
-func boolRank(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
-}
-
 // identityPublicKey reads KEYREF.pub: public, so it can be read before the agent is tried.
+// nil when there is no identity or no readable .pub: then every agent key is offered.
 func (st *authState) identityPublicKey() []byte {
 	if st.a.Identity == nil {
 		return nil
@@ -199,12 +205,14 @@ func (st *authState) keyboardMethod() ssh.AuthMethod {
 		return nil
 	}
 	return ssh.RetryableAuthMethod(ssh.KeyboardInteractive(func(name, instruction string, questions []string, echos []bool) ([]string, error) {
-		if name != "" || instruction != "" {
-			_, _ = st.a.Prompter.Prompt(strings.TrimSpace(name+"\n"+instruction)+"\n", false)
+		// The server writes this text: name the hop, so a jump host cannot ask for the target's password.
+		who := "(" + st.a.User + "@" + st.a.Host + ") "
+		if text := strings.TrimSpace(name + "\n" + instruction); text != "" {
+			st.a.Prompter.Notice(who + escape(text, true) + "\n")
 		}
 		answers := make([]string, len(questions))
 		for i, q := range questions {
-			b, err := st.a.Prompter.Prompt(q, !echos[i])
+			b, err := st.a.Prompter.Prompt(who+escape(q, false), !echos[i])
 			if err != nil {
 				return nil, fmt.Errorf("keyboard-interactive: %w", err)
 			}
@@ -213,6 +221,25 @@ func (st *authState) keyboardMethod() ssh.AuthMethod {
 		}
 		return answers, nil
 	}), maxSecretTries)
+}
+
+// escape shows control and format characters in server text as \xNN or \uNNNN, so
+// the server cannot move the cursor, rewrite the screen or talk to the terminal.
+func escape(s string, keepNewlines bool) string {
+	var b strings.Builder
+	for _, r := range strings.ToValidUTF8(s, "\uFFFD") {
+		switch {
+		case r == '\n' && keepNewlines:
+			b.WriteRune(r)
+		case unicode.IsControl(r):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case unicode.Is(unicode.Cf, r): // e.g. U+202E, which reverses the text after it
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 func (st *authState) passwordMethod() ssh.AuthMethod {

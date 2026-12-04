@@ -1,5 +1,8 @@
 version: "2"
 
+run:
+  build-tags: [e2e] # lint the e2e tests too
+
 linters:
   enable:
     - errcheck

@@ -189,6 +189,19 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		return nil, fmt.Errorf("import ssh config: line %d: %w", n, err)
 	}
 
+	// A host whose address known_hosts would read as a pattern is dropped, after the
+	// scan so pending jumps still index res.Hosts; jumps through it are not linked.
+	// ponytail: an identity only such a host used stays in the import; upgrade if that confuses users.
+	bad := map[int]bool{}
+	for i, h := range res.Hosts {
+		if err := core.CheckAddress(h.Address); err != nil {
+			warn(aliases[h.Name], "Host %s: %v; block skipped", h.Name, err)
+			delete(aliases, h.Name)
+			bad[i] = true
+		}
+	}
+	jumps = slices.DeleteFunc(jumps, func(j pendingJump) bool { return bad[j.host] })
+
 	// Jumps are linked last, so a host may jump through one defined further down.
 	for _, j := range jumps {
 		h := &res.Hosts[j.host]
@@ -200,6 +213,11 @@ func ImportSSHConfig(r io.Reader, groupName string) (*ImportResult, error) {
 		h.Settings.JumpHostID = &id
 	}
 	dropJumpLoops(res, jumps, warn)
+	for i := len(res.Hosts) - 1; i >= 0; i-- {
+		if bad[i] {
+			res.Hosts = slices.Delete(res.Hosts, i, i+1)
+		}
+	}
 	sort.SliceStable(res.Warnings, func(i, k int) bool { return res.Warnings[i].Line < res.Warnings[k].Line })
 	return res, nil
 }

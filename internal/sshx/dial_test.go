@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,6 +199,55 @@ func TestDialContextCancel(t *testing.T) {
 	if d := time.Since(start); d > 2*time.Second {
 		t.Errorf("returned after %s", d)
 	}
+}
+
+// A cancel that lands after the last handshake and before Dial returns is
+// reported as the cancel, with the chain closed, instead of racing Dial for its fields.
+func TestDialCancelledAsItReturns(t *testing.T) {
+	id, s, _ := keyFile(t, t.TempDir(), "k", "")
+	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
+	inner, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	armed := new(atomic.Bool)
+	p := armingPrompter{&fakePrompter{interactive: true, answers: []string{"yes"}}, armed}
+	c, err := Dial(lateCancel{inner, armed}, hop(t, ts.Addr, "h", "u", id), Options{HostKeys: hostKeys(t, p)})
+	if c != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("client %p, err %v", c, err)
+	}
+}
+
+// lateCancel is a context that reads as cancelled once armed is set.
+type lateCancel struct {
+	context.Context
+	armed *atomic.Bool
+}
+
+var closedDone = func() chan struct{} { c := make(chan struct{}); close(c); return c }()
+
+func (c lateCancel) Done() <-chan struct{} {
+	if c.armed.Load() {
+		return closedDone
+	}
+	return c.Context.Done()
+}
+
+func (c lateCancel) Err() error {
+	if c.armed.Load() {
+		return context.Canceled
+	}
+	return c.Context.Err() //nolint:wrapcheck // a context passes its own error through
+}
+
+// armingPrompter arms the context when the host-key question is answered:
+// the handshake is under way by then, so the cancel is only seen at its end.
+type armingPrompter struct {
+	*fakePrompter
+	armed *atomic.Bool
+}
+
+func (p armingPrompter) Prompt(msg string, secret bool) ([]byte, error) {
+	defer p.armed.Store(true)
+	return p.fakePrompter.Prompt(msg, secret)
 }
 
 func TestDialTimeout(t *testing.T) {

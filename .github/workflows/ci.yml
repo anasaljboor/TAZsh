@@ -20,3 +20,12 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make test lint sec
+
+  e2e:
+    runs-on: ubuntu-latest # macOS runners have no Docker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make e2e

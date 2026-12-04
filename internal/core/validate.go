@@ -116,10 +116,9 @@ func Validate(c *Catalog) error {
 		}
 		name("host", id, h.Name)
 		unique("host", id, h.GroupID, h.Name, hostNames)
-		if h.Address == "" {
-			add("host %q: empty address", id)
+		if err := CheckAddress(h.Address); err != nil {
+			add("host %q: %w", id, err)
 		}
-		text("host", id, "address", h.Address)
 		for _, tag := range h.Tags {
 			if err := CheckTag(tag); err != nil {
 				add("host %q: %w", id, err)
@@ -168,6 +167,21 @@ func CheckName(n string) error {
 func CheckText(s string) error {
 	if !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
 		return errors.New("contains invalid UTF-8 or a control character")
+	}
+	return nil
+}
+
+// CheckAddress reports whether a is a hostname or IP address: letters, digits and
+// - . _ : % only. TAZsh records the address in known_hosts, where ',' '*' '?' '!'
+// '@' '[' and spaces are patterns and markers: "db,*" would trust db's key for every host.
+func CheckAddress(a string) error {
+	if a == "" {
+		return errors.New("empty address")
+	}
+	if !utf8.ValidString(a) || strings.ContainsFunc(a, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-._:%", r)
+	}) {
+		return fmt.Errorf("address %q: only letters, digits and - . _ : %% are allowed", a)
 	}
 	return nil
 }

@@ -1,7 +1,7 @@
 ---
 id: 005
 title: Connect over SSH (jump chains, host keys, interactive shell)
-status: ready
+status: done
 depends_on: [004]
 approved_dependencies:
   - golang.org/x/crypto        # ssh, ssh/agent, ssh/knownhosts
@@ -39,18 +39,25 @@ This is the first code that reads key files and talks to the network. The securi
 - Set `HostKeyAlgorithms` from the key types already known for that host, so a server offering a different key type
   than the one recorded is not reported as a mismatch (known `x/crypto` pitfall). Unknown host → library defaults.
 - Every hop in a jump chain is checked the same way, with its own address.
+- A host's address is letters, digits and `- . _ : %` only (`core.CheckAddress`, enforced by `core.Validate`, the importer
+  and the callback itself). In a known_hosts line `,` `*` `?` `!` `@` and spaces are patterns and markers: trusting
+  `db,*` would record the key for every port-22 host (security audit run-2, decided 2026-12-04).
 - No `ssh.InsecureIgnoreHostKey()` anywhere, tests included (already a CLAUDE.md rule; `make lint` or a test should grep for it).
 
 ## Part 2 — Auth (`internal/sshx/auth.go`)
 
 Per hop, using that hop's resolved user and identity:
 
-1. **ssh-agent** if `SSH_AUTH_SOCK` is set: offer the agent's keys. If the hop has an identity and the agent holds
-   the matching public key, offer that one first.
+1. **ssh-agent** if `SSH_AUTH_SOCK` is set: offer the agent's keys. If the hop has an identity whose public key
+   (`KEYREF.pub`) can be read, offer only the agent key that matches it, like OpenSSH's `IdentitiesOnly`: other
+   agent keys would use up the server's `MaxAuthTries` before the key file is tried (decided 2026-12-04).
 2. **Identity key file** (`KeyRef`, `~` expanded at connect time): read only when the server asks for public-key auth
    and the agent could not satisfy it. Encrypted key → prompt `Passphrase for <keyref>:` (no echo, `x/term`).
    Missing file → clear error naming the identity and path.
 3. **keyboard-interactive and password** as the last resort, prompting with no echo, only when interactive.
+   Keyboard-interactive text comes from the server: every line is prefixed `(user@host) ` with the hop's names and
+   control characters are shown escaped, so a jump host can neither drive the terminal nor pass its question off as
+   the target's (like OpenSSH 8.4+). The name and instruction are shown, never answered (decided 2026-12-04).
 
 Rules:
 - Key bytes, passphrases and passwords live only in memory, only during auth. Zero the byte slices after use (best effort). Never log them, never put them in errors.
@@ -105,7 +112,8 @@ Unit (in-process `gliderlabs/ssh` servers, temp dirs, fake keys generated in the
 - direct connect with an unencrypted key file → shell command output and exit code
 - encrypted key: correct passphrase via test `Prompter` → ok; three wrong → error, no key bytes in the error text
 - agent: keys from an in-test `agent.NewKeyring` served on a temp unix socket → ok without reading the key file
-- identity's public key in the agent → offered first (server logs attempt order)
+- identity's public key in the agent → only that key is offered (server logs attempt order); not in the agent → no
+  agent key is offered, the key file logs in
 - password fallback via `Prompter` → ok; non-interactive → refused, no prompt
 - jump chain of two in-process servers (with `direct-tcpip` enabled) → reaches the target; each hop uses its own user
 - error on hop 2 → message names hop 2

@@ -116,6 +116,27 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
+func TestRunShellGetsTerminal(t *testing.T) {
+	c := dialTo(t, func(s glider.Session) {
+		p, _, ok := s.Pty()
+		_, _ = fmt.Fprintf(s, "%v %s %dx%d", ok, p.Term, p.Window.Width, p.Window.Height)
+		_ = s.Exit(0)
+	})
+	tty, _ := openPTY(t, 24, 80)
+	for _, tt := range []struct{ termType, want string }{
+		{"", "true xterm-256color 80x24"},
+		{"vt100", "true vt100 80x24"},
+	} {
+		var out bytes.Buffer
+		if code, err := c.Run(context.Background(), "", false, IO{Stdout: &out, Term: tty, TermType: tt.termType}); code != 0 || err != nil {
+			t.Fatalf("code %d, err %v", code, err)
+		}
+		if out.String() != tt.want {
+			t.Errorf("TERM %q: remote saw %q, want %q", tt.termType, out.String(), tt.want)
+		}
+	}
+}
+
 func TestTermPrompterOnTerminal(t *testing.T) {
 	screen, tty, err := pty.Open()
 	if err != nil {

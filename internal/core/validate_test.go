@@ -63,6 +63,11 @@ func TestValidate(t *testing.T) {
 			c.Groups["top"] = Group{ID: "top"}
 			c.Identities["id1"] = Identity{ID: "id1", KeyRef: "/fake/keys/id1"}
 		}, []string{`host "web": empty name`, `host "web": empty address`, `group "top": empty name`, `identity "id1": empty name`}},
+		{"address with known_hosts pattern characters", func(c *Catalog) {
+			h := c.Hosts["web"]
+			h.Address = "db.example.com,*"
+			c.Hosts["web"] = h
+		}, []string{`host "web": address`}},
 		{"unknown group and parent", func(c *Catalog) {
 			h := c.Hosts["web"]
 			h.GroupID = ptr("nowhere")
@@ -156,6 +161,20 @@ func TestNewID(t *testing.T) {
 				t.Fatalf("duplicate id %q", id)
 			}
 			seen[id] = true
+		}
+	}
+}
+
+func TestCheckAddress(t *testing.T) {
+	for _, a := range []string{"db.example.com", "10.0.0.1", "fe80::1", "fe80::1%en0", "my_host-1", "bücher.example"} {
+		if err := CheckAddress(a); err != nil {
+			t.Errorf("CheckAddress(%q) = %v", a, err)
+		}
+	}
+	// Each of these would turn into a pattern or marker in a known_hosts line.
+	for _, a := range []string{"", "db.example.com,*", "x,bank.test", "*", "db?", "!db", "@cert-authority *", "[db]:22", "a b", "a|b", "a#b", "a\tb", "h\x9b31m"} {
+		if err := CheckAddress(a); err == nil {
+			t.Errorf("CheckAddress(%q) = nil, want error", a)
 		}
 	}
 }
