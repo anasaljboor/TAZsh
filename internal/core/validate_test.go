@@ -1,0 +1,126 @@
+package core
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+// valid returns a small catalog that passes Validate; tests break one thing each.
+func valid() *Catalog {
+	return catalog(
+		[]Host{
+			{ID: "bastion", Name: "bastion", Address: "10.0.0.9", GroupID: ptr("prod")},
+			{ID: "web", Name: "web", Address: "10.0.0.1", GroupID: ptr("prod"), Tags: []string{"edge"}},
+		},
+		[]Group{
+			{ID: "top", Name: "Top"},
+			{ID: "prod", Name: "Prod", ParentID: ptr("top"),
+				Settings: Settings{JumpHostID: ptr("bastion"), IdentityID: ptr("id1"), Env: ptr(Env("prod"))}},
+		},
+		[]Identity{{ID: "id1", Name: "deploy key", KeyRef: "/fake/keys/id1"}},
+	)
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(c *Catalog)
+		want   []string // substrings the error must contain; nil = valid
+	}{
+		{"valid catalog", func(*Catalog) {}, nil},
+		{"missing identity, missing jump host and group cycle in one call", func(c *Catalog) {
+			h := c.Hosts["web"]
+			h.Settings.IdentityID = ptr("ghost-id")
+			h.Settings.JumpHostID = ptr("ghost-host")
+			c.Hosts["web"] = h
+			c.Groups["a"] = Group{ID: "a", Name: "A", ParentID: ptr("b")}
+			c.Groups["b"] = Group{ID: "b", Name: "B", ParentID: ptr("a")}
+		}, []string{`"ghost-id"`, `"ghost-host"`, "cycle", `"a"`, `"b"`}},
+		{"private key in KeyRef", func(c *Catalog) {
+			c.Identities["id1"] = Identity{ID: "id1", Name: "k", KeyRef: "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA"}
+		}, []string{`"id1"`, "key material"}},
+		{"KeyRef too long", func(c *Catalog) {
+			c.Identities["id1"] = Identity{ID: "id1", Name: "k", KeyRef: strings.Repeat("a", 4097)}
+		}, []string{`"id1"`, "4096"}},
+		{"map key does not match ID", func(c *Catalog) {
+			h := c.Hosts["web"]
+			delete(c.Hosts, "web")
+			c.Hosts["other"] = h
+		}, []string{`"other"`, `"web"`}},
+		{"empty names and address", func(c *Catalog) {
+			c.Hosts["web"] = Host{ID: "web"}
+			c.Groups["top"] = Group{ID: "top"}
+			c.Identities["id1"] = Identity{ID: "id1", KeyRef: "/fake/keys/id1"}
+		}, []string{`host "web": empty name`, `host "web": empty address`, `group "top": empty name`, `identity "id1": empty name`}},
+		{"unknown group and parent", func(c *Catalog) {
+			h := c.Hosts["web"]
+			h.GroupID = ptr("nowhere")
+			c.Hosts["web"] = h
+			g := c.Groups["top"]
+			g.ParentID = ptr("void")
+			c.Groups["top"] = g
+		}, []string{`"nowhere"`, `"void"`}},
+		{"group refs checked too", func(c *Catalog) {
+			g := c.Groups["prod"]
+			g.Settings.IdentityID = ptr("gid")
+			g.Settings.JumpHostID = ptr("gjump")
+			c.Groups["prod"] = g
+		}, []string{`"gid"`, `"gjump"`}},
+		{"group depth over 10 without hosts", func(c *Catalog) {
+			for i := range 11 {
+				g := Group{ID: string(rune('A' + i)), Name: "g"}
+				if i > 0 {
+					g.ParentID = ptr(string(rune('A' + i - 1)))
+				}
+				c.Groups[g.ID] = g
+			}
+		}, []string{"depth"}},
+		{"jump cycle only Resolve can see", func(c *Catalog) {
+			b := c.Hosts["bastion"]
+			b.Settings.JumpHostID = ptr("web")
+			c.Hosts["bastion"] = b
+		}, []string{"cycle", `"web"`}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := valid()
+			tt.mutate(c)
+			err := Validate(c)
+			if tt.want == nil {
+				if err != nil {
+					t.Fatalf("want valid, got %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("want error, got nil")
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error does not mention %s:\n%v", w, err)
+				}
+			}
+			if strings.Contains(err.Error(), "BEGIN") {
+				t.Errorf("error leaks key material: %v", err)
+			}
+		})
+	}
+}
+
+func TestNewID(t *testing.T) {
+	shape := regexp.MustCompile(`^[hgi]_[a-z2-7]{26}$`)
+	seen := map[string]bool{}
+	for _, kind := range []string{"h", "g", "i"} {
+		for range 1000 {
+			id := NewID(kind)
+			if !strings.HasPrefix(id, kind+"_") || !shape.MatchString(id) {
+				t.Fatalf("bad id %q for kind %q", id, kind)
+			}
+			if seen[id] {
+				t.Fatalf("duplicate id %q", id)
+			}
+			seen[id] = true
+		}
+	}
+}
