@@ -308,3 +308,24 @@ func BenchmarkImportSSHConfig(b *testing.B) {
 		}
 	}
 }
+
+// Spec 004 tightened Validate (name rules, unique names per parent); every
+// importer fixture must still merge into a valid catalog.
+func TestFixturesStillValidAfterMerge(t *testing.T) {
+	names, err := fs.Glob(fixtures, "*.conf")
+	if err != nil || len(names) == 0 {
+		t.Fatalf("fixtures: %v %v", names, err)
+	}
+	for _, name := range names {
+		res := importFile(t, name)
+		empty := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
+		c, _, err := core.MergeImport(empty, res.Groups, res.Hosts, res.Identities, core.MergeOptions{GroupName: "Imported"})
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if err := core.Validate(c); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

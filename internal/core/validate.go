@@ -7,9 +7,14 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
-const maxKeyRefLen = 4096
+const (
+	maxKeyRefLen = 4096
+	maxNameLen   = 128
+)
 
 // NewID returns a new opaque ID: kind ("h", "g" or "i"), "_", then 26 random
 // lowercase base32 characters (128 bits from crypto/rand).
@@ -22,6 +27,34 @@ func NewID(kind string) string {
 func Validate(c *Catalog) error {
 	var errs []error
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+
+	// Group and host names show up in paths ("acme / prod / db-1") and lookups.
+	name := func(kind, id, n string) {
+		switch {
+		case strings.TrimSpace(n) == "":
+			add("%s %q: empty name", kind, id)
+		case utf8.RuneCountInString(n) > maxNameLen:
+			add("%s %q: name longer than %d characters", kind, id, maxNameLen)
+		case strings.Contains(n, "/"):
+			add("%s %q: name %q contains '/'", kind, id, n)
+		case strings.ContainsFunc(n, unicode.IsControl):
+			add("%s %q: name %q contains a control character", kind, id, n)
+		}
+	}
+	// Names are unique per parent (top level counts as one parent); first ID seen per parent+name.
+	type slot struct{ parent, name string }
+	unique := func(kind, id string, parent *string, n string, seen map[slot]string) {
+		k := slot{name: n}
+		if parent != nil {
+			k.parent = *parent
+		}
+		if other, ok := seen[k]; ok {
+			add("%s %q: name %q already used by %s %q in the same group", kind, id, n, kind, other)
+			return
+		}
+		seen[k] = id
+	}
+	groupNames, hostNames := map[slot]string{}, map[slot]string{}
 
 	refs := func(kind, id string, s Settings) {
 		if s.IdentityID != nil {
@@ -58,9 +91,8 @@ func Validate(c *Catalog) error {
 		if g.ID != id {
 			add("group %q: stored under key %q", g.ID, id)
 		}
-		if g.Name == "" {
-			add("group %q: empty name", id)
-		}
+		name("group", id, g.Name)
+		unique("group", id, g.ParentID, g.Name, groupNames)
 		if g.ParentID != nil {
 			if _, ok := c.Groups[*g.ParentID]; !ok {
 				add("group %q: unknown parent group %q", id, *g.ParentID)
@@ -77,9 +109,8 @@ func Validate(c *Catalog) error {
 		if h.ID != id {
 			add("host %q: stored under key %q", h.ID, id)
 		}
-		if h.Name == "" {
-			add("host %q: empty name", id)
-		}
+		name("host", id, h.Name)
+		unique("host", id, h.GroupID, h.Name, hostNames)
 		if h.Address == "" {
 			add("host %q: empty address", id)
 		}

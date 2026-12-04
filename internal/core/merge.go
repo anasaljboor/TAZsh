@@ -63,16 +63,16 @@ func MergeImport(base *Catalog, _ []Group, hosts []Host, ids []Identity, opt Mer
 
 	// Hosts: map every importer ID first, so jumps to hosts further down resolve.
 	// ponytail: hosts the user moved to another group are not matched and get re-added; upgrade by matching on an import fingerprint.
-	existing := map[string][]string{} // name -> host IDs in the target group
-	for _, id := range slices.Sorted(maps.Keys(c.Hosts)) {
-		if h := c.Hosts[id]; h.GroupID != nil && *h.GroupID == groupID {
-			existing[h.Name] = append(existing[h.Name], id)
+	existing := map[string]string{} // name -> host ID in the target group; Validate keeps names unique per group
+	for id, h := range c.Hosts {
+		if h.GroupID != nil && *h.GroupID == groupID {
+			existing[h.Name] = id
 		}
 	}
 	hostMap := map[string]string{} // importer ID -> catalog ID
 	for _, h := range hosts {
-		if m := existing[h.Name]; len(m) > 0 {
-			hostMap[h.ID] = m[0]
+		if id, ok := existing[h.Name]; ok {
+			hostMap[h.ID] = id
 		} else {
 			hostMap[h.ID] = NewID("h")
 		}
@@ -100,9 +100,6 @@ func MergeImport(base *Catalog, _ []Group, hosts []Host, ids []Identity, opt Mer
 			c.Hosts[id] = Host{ID: id, Name: h.Name, Address: h.Address, GroupID: &gid, Tags: newTags, Settings: s}
 			r.Added = append(r.Added, h.Name)
 			r.addTags(h.Name, newTags)
-		case len(existing[h.Name]) > 1:
-			r.Skipped = append(r.Skipped, h.Name)
-			r.Warnings = append(r.Warnings, fmt.Sprintf("%d hosts named %q in group %q; none was changed", len(existing[h.Name]), h.Name, opt.GroupName))
 		case old.Address == h.Address && same(old.Settings.User, s.User) && same(old.Settings.Port, s.Port) &&
 			same(old.Settings.IdentityID, s.IdentityID) && same(old.Settings.JumpHostID, s.JumpHostID) && len(newTags) == 0:
 			r.Unchanged = append(r.Unchanged, h.Name)
