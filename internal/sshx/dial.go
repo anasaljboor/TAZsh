@@ -88,6 +88,10 @@ func Dial(ctx context.Context, cfg core.EffectiveConfig, opt Options) (*Client, 
 	c.mu.Lock()
 	c.stopCtx = context.AfterFunc(ctx, func() { _ = c.Close() })
 	c.mu.Unlock()
+	if err := ctx.Err(); err != nil { // cancelled after the last handshake: report it, not a closed client
+		_ = c.Close()
+		return nil, fmt.Errorf("dial: %w", err)
+	}
 	return c, nil
 }
 

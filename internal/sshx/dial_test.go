@@ -201,8 +201,8 @@ func TestDialContextCancel(t *testing.T) {
 	}
 }
 
-// A cancel that lands after the last handshake and before Dial returns closes the
-// client instead of racing Dial for its fields.
+// A cancel that lands after the last handshake and before Dial returns is
+// reported as the cancel, with the chain closed, instead of racing Dial for its fields.
 func TestDialCancelledAsItReturns(t *testing.T) {
 	id, s, _ := keyFile(t, t.TempDir(), "k", "")
 	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
@@ -211,17 +211,9 @@ func TestDialCancelledAsItReturns(t *testing.T) {
 	armed := new(atomic.Bool)
 	p := armingPrompter{&fakePrompter{interactive: true, answers: []string{"yes"}}, armed}
 	c, err := Dial(lateCancel{inner, armed}, hop(t, ts.Addr, "h", "u", id), Options{HostKeys: hostKeys(t, p)})
-	if err != nil {
-		t.Fatal(err)
+	if c != nil || !errors.Is(err, context.Canceled) {
+		t.Errorf("client %p, err %v", c, err)
 	}
-	closed := make(chan struct{})
-	go func() { _ = c.Wait(); close(closed) }()
-	select {
-	case <-closed:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the cancel did not close the client")
-	}
-	_ = c.Close()
 }
 
 // lateCancel is a context that reads as cancelled once armed is set.
