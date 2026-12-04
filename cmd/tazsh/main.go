@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"maps"
@@ -27,7 +26,27 @@ var version = "dev"
 const usage = `usage:
   tazsh import [--group NAME] [--update] [--dry-run] FILE   (FILE "-" reads stdin)
   tazsh ls
-  tazsh version`
+  tazsh version
+
+  tazsh group add NAME [--parent GROUP] [settings]
+  tazsh group edit GROUP [--name N] [--parent GROUP | --top] [settings] [--unset FIELDS]
+  tazsh group rm GROUP
+  tazsh group ls
+
+  tazsh host add NAME --address ADDR [--group GROUP] [settings] [--tag T]...
+  tazsh host edit HOST [--name N] [--address A] [settings] [--tag-add T]... [--tag-rm T]... [--unset FIELDS]
+  tazsh host mv HOST (GROUP | --top)
+  tazsh host rm HOST
+  tazsh host show HOST
+
+  tazsh identity add NAME --key PATH [--user U]
+  tazsh identity edit IDENTITY [--name N] [--key PATH] [--user U] [--unset user]
+  tazsh identity rm IDENTITY
+  tazsh identity ls
+
+settings: --user U  --port N  --identity IDENTITY  --jump HOST  --env dev|staging|prod
+FIELDS:   comma-separated, from user,port,identity,jump,env (clears them, so they inherit)
+HOST, GROUP, IDENTITY: an ID, a path like acme/prod/db-1, or a name that matches once`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -52,11 +71,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		} else {
 			err = cmdLs(stdout)
 		}
+	case "group":
+		err = cmdGroup(args[1:], stdout)
+	case "host":
+		err = cmdHost(args[1:], stdout)
+	case "identity":
+		err = cmdIdentity(args[1:], stdout, stderr)
 	default:
 		err = errUsage
 	}
 	switch {
 	case errors.Is(err, errUsage):
+		if err != errUsage { //nolint:errorlint // the bare sentinel has no message worth printing
+			fmt.Fprintln(stderr, "tazsh:", strings.TrimPrefix(err.Error(), errUsage.Error()+": "))
+		}
 		fmt.Fprintln(stderr, usage)
 		return 2
 	case err != nil:
@@ -66,18 +94,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-var errUsage = errors.New("bad usage")
-
 func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("import", flag.ContinueOnError)
-	fs.SetOutput(io.Discard) // run prints the usage
+	fs := newFlags("import")
 	group := fs.String("group", "Imported", "target top-level group")
 	update := fs.Bool("update", false, "overwrite changed hosts instead of skipping them")
 	dryRun := fs.Bool("dry-run", false, "print the report, save nothing")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 1 || *group == "" {
+	pos, err := parse(fs, args)
+	if err != nil || len(pos) != 1 || *group == "" {
 		return errUsage
 	}
-	file := fs.Arg(0)
+	file := pos[0]
 
 	in := stdin
 	if file != "-" {
@@ -134,6 +160,39 @@ func cmdLs(stdout io.Writer) error {
 	defer func() { _ = s.Close() }()
 	printTree(stdout, c, d)
 	return nil
+}
+
+// change loads the catalog, lets edit change it, and saves it against the
+// revision it was loaded at; then it prints edit's one-line summary.
+// Save validates, so edit only checks what it can explain better itself.
+func change(stdout io.Writer, edit func(c *core.Catalog) (string, error)) error {
+	ctx := context.Background()
+	s, c, d, rev, err := load(ctx, false)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = s.Close() }()
+	msg, err := edit(c)
+	if err != nil {
+		return err
+	}
+	if _, err := s.Save(ctx, c, d, rev); err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			return errors.New("catalog changed by another tazsh; run the command again")
+		}
+		return fmt.Errorf("save: %w", err)
+	}
+	fmt.Fprintln(stdout, msg)
+	return nil
+}
+
+// view loads the catalog for a read-only command; no database yet means an empty catalog.
+func view() (*core.Catalog, core.Defaults, error) {
+	s, c, d, _, err := load(context.Background(), true)
+	if s != nil {
+		_ = s.Close()
+	}
+	return c, d, err
 }
 
 // load opens the store and reads the catalog. With readOnly and no database
@@ -248,7 +307,7 @@ func hostLine(c *core.Catalog, h core.Host, d core.Defaults) string {
 	if len(cfg.JumpChain) > 0 {
 		var via []string
 		for _, j := range cfg.JumpChain {
-			via = append(via, c.Hosts[j.HostID].Name)
+			via = append(via, core.HostPath(c, j.HostID))
 		}
 		parts = append(parts, "via "+strings.Join(via, " > "))
 	}

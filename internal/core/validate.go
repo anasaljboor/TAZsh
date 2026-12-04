@@ -141,3 +141,21 @@ func CheckName(n string) error {
 	}
 	return nil
 }
+
+const maxTagLen = 64
+
+// CheckTag reports whether tag is a valid host tag: 1-64 characters, no whitespace, no comma.
+// The importer and the CLI share these rules.
+func CheckTag(tag string) error {
+	switch {
+	case tag == "":
+		return errors.New("empty tag")
+	case utf8.RuneCountInString(tag) > maxTagLen:
+		return fmt.Errorf("tag longer than %d characters", maxTagLen)
+	case strings.Contains(tag, ","):
+		return fmt.Errorf("tag %q contains a comma", tag)
+	case strings.ContainsFunc(tag, unicode.IsSpace):
+		return fmt.Errorf("tag %q contains whitespace", tag)
+	}
+	return nil
+}

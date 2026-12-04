@@ -90,8 +90,8 @@ func TestImportThenLs(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Lab/\n",
-		"  db  postgres@10.0.0.2:5433  [PROD]  via bastion  #critical\n",
-		"  web  deploy@10.0.0.1:22  via bastion  #edge #eu\n",
+		"  db  postgres@10.0.0.2:5433  [PROD]  via Lab / bastion  #critical\n",
+		"  web  deploy@10.0.0.1:22  via Lab / bastion  #edge #eu\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ls output lacks %q:\n%s", want, out)
