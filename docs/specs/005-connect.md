@@ -39,6 +39,9 @@ This is the first code that reads key files and talks to the network. The securi
 - Set `HostKeyAlgorithms` from the key types already known for that host, so a server offering a different key type
   than the one recorded is not reported as a mismatch (known `x/crypto` pitfall). Unknown host → library defaults.
 - Every hop in a jump chain is checked the same way, with its own address.
+- A host's address is letters, digits and `- . _ : %` only (`core.CheckAddress`, enforced by `core.Validate`, the importer
+  and the callback itself). In a known_hosts line `,` `*` `?` `!` `@` and spaces are patterns and markers: trusting
+  `db,*` would record the key for every port-22 host (security audit run-2, decided 2026-12-04).
 - No `ssh.InsecureIgnoreHostKey()` anywhere, tests included (already a CLAUDE.md rule; `make lint` or a test should grep for it).
 
 ## Part 2 — Auth (`internal/sshx/auth.go`)
@@ -52,6 +55,9 @@ Per hop, using that hop's resolved user and identity:
    and the agent could not satisfy it. Encrypted key → prompt `Passphrase for <keyref>:` (no echo, `x/term`).
    Missing file → clear error naming the identity and path.
 3. **keyboard-interactive and password** as the last resort, prompting with no echo, only when interactive.
+   Keyboard-interactive text comes from the server: every line is prefixed `(user@host) ` with the hop's names and
+   control characters are shown escaped, so a jump host can neither drive the terminal nor pass its question off as
+   the target's (like OpenSSH 8.4+). The name and instruction are shown, never answered (decided 2026-12-04).
 
 Rules:
 - Key bytes, passphrases and passwords live only in memory, only during auth. Zero the byte slices after use (best effort). Never log them, never put them in errors.

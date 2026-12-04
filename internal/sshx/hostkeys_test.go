@@ -24,7 +24,10 @@ type fakePrompter struct {
 	interactive bool
 	answers     []string
 	asked       []string
+	told        []string // Notice messages
 }
+
+func (p *fakePrompter) Notice(msg string) { p.told = append(p.told, msg) }
 
 func (p *fakePrompter) Interactive() bool { return p.interactive }
 
@@ -122,6 +125,22 @@ func TestUnknownHostNotTrusted(t *testing.T) {
 				t.Error("non-interactive run was prompted")
 			}
 		})
+	}
+}
+
+// A hostname with known_hosts pattern characters is refused before anyone is asked:
+// recorded as a line, "db,*" would trust this key for every port-22 host.
+func TestPatternHostnameRefused(t *testing.T) {
+	key := sshxtest.NewSigner(t).PublicKey()
+	for _, h := range []string{"victim.test,*:22", "x,bank.test:22", "@cert-authority *:22", "*:22", "[a,b]:2222"} {
+		p := &fakePrompter{interactive: true, answers: []string{"yes"}}
+		hk := hostKeys(t, p)
+		if err := hk.Callback()(h, remote, key); err == nil || len(p.asked) != 0 {
+			t.Errorf("%s: err %v, asked %d", h, err, len(p.asked))
+		}
+		if _, err := os.Stat(hk.OwnFile); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: known_hosts written", h)
+		}
 	}
 }
 

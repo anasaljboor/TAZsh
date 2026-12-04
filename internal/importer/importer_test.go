@@ -206,6 +206,28 @@ func TestImportDropsTooDeepJumpChain(t *testing.T) {
 	}
 }
 
+// An address that known_hosts would read as a pattern ("db,*" means db and every host)
+// skips its block, and a jump through it is not linked.
+func TestImportSkipsPatternAddress(t *testing.T) {
+	in := "Host a\n  HostName db.example.test,*\nHost b,c\nHost d\n  ProxyJump a\nHost e\n  HostName 10.0.0.5\n"
+	res, err := ImportSSHConfig(strings.NewReader(in), "Imported")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Hosts) != 2 || res.Hosts[0].Name != "d" || res.Hosts[1].Name != "e" || res.Hosts[0].Settings.JumpHostID != nil {
+		t.Errorf("hosts = %+v", res.Hosts)
+	}
+	want := []Warning{{1, "Host a: "}, {3, "Host b,c: "}, {5, "Host d: ProxyJump a: no such host"}}
+	if len(res.Warnings) != len(want) {
+		t.Fatalf("warnings = %+v", res.Warnings)
+	}
+	for i, w := range want {
+		if g := res.Warnings[i]; g.Line != w.Line || !strings.HasPrefix(g.Msg, w.Msg) {
+			t.Errorf("warning %d = %+v, want %+v", i, g, w)
+		}
+	}
+}
+
 func TestImportSSHConfigMalformed(t *testing.T) {
 	tests := []struct {
 		name, in, want string

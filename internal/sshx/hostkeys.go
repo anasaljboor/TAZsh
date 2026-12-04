@@ -14,6 +14,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
+
+	"github.com/anasaljboor/tazsh/internal/core"
 )
 
 // HostKeys checks server host keys against two known_hosts files. TAZsh reads
@@ -49,8 +51,18 @@ func (h *HostKeys) db() (ssh.HostKeyCallback, error) {
 //   - known and matching: accept
 //   - unknown: ask the user (interactive only); "yes" records it in OwnFile
 //   - mismatch or revoked: refuse. Nothing overrides this; the user edits the file.
+//
+// A hostname that known_hosts would read as a pattern ("db,*") is refused first:
+// recorded, it would trust this key for other hosts.
 func (h *HostKeys) Callback() ssh.HostKeyCallback {
 	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		host, _, err := net.SplitHostPort(hostname)
+		if err == nil {
+			err = core.CheckAddress(host)
+		}
+		if err != nil {
+			return fmt.Errorf("check host key of %q: %w", hostname, err)
+		}
 		check, err := h.db()
 		if err != nil {
 			return err
