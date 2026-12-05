@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 var errUsage = errors.New("bad usage")
@@ -53,24 +55,14 @@ type listFlag []string
 func (l *listFlag) String() string     { return strings.Join(*l, ",") }
 func (l *listFlag) Set(v string) error { *l = append(*l, v); return nil }
 
-// checkTags applies the importer's tag rules to flag values.
+// checkTags applies the tag rules to flag values, so a bad tag is a usage error (exit 2).
 func checkTags(flagName string, tags []string) error {
 	for _, t := range tags {
-		if err := core.CheckTag(t); err != nil {
+		if err := app.CheckTag(t); err != nil {
 			return usagef("--%s: %v", flagName, err)
 		}
 	}
 	return nil
-}
-
-// addTags appends the tags that are not there yet, keeping order.
-func addTags(have, add []string) []string {
-	for _, t := range add {
-		if !slices.Contains(have, t) {
-			have = append(have, t)
-		}
-	}
-	return have
 }
 
 var settingNames = []string{"user", "port", "identity", "jump", "env"}
@@ -95,78 +87,68 @@ func addSettingFlags(fs *flag.FlagSet, edit bool) *settingFlags {
 	return f
 }
 
-// apply writes the given setting flags into s; references are looked up in c.
-// Bad values are usage errors (exit 2); unknown references are plain errors (exit 1).
-func (f *settingFlags) apply(c *core.Catalog, s *core.Settings) error {
+var settingFields = map[string]pb.SettingField{
+	"user": pb.SettingField_SETTING_FIELD_USER, "port": pb.SettingField_SETTING_FIELD_PORT,
+	"identity": pb.SettingField_SETTING_FIELD_IDENTITY, "jump": pb.SettingField_SETTING_FIELD_JUMP_HOST,
+	"env": pb.SettingField_SETTING_FIELD_ENV,
+}
+
+var envs = map[string]pb.Env{"dev": pb.Env_ENV_DEV, "staging": pb.Env_ENV_STAGING, "prod": pb.Env_ENV_PROD}
+
+// patch turns the given setting flags into a SettingsPatch. Bad values are usage
+// errors (exit 2); references are looked up by the app (unknown ones exit 1).
+func (f *settingFlags) patch() (*pb.SettingsPatch, error) {
 	set := given(f.fs)
-	unset := map[string]bool{}
+	p := &pb.SettingsPatch{}
 	if set["unset"] {
 		for _, n := range strings.Split(f.unset, ",") {
 			n = strings.TrimSpace(n)
 			switch {
 			case !slices.Contains(settingNames, n):
-				return usagef("--unset: unknown field %q (use %s)", n, strings.Join(settingNames, ", "))
+				return nil, usagef("--unset: unknown field %q (use %s)", n, strings.Join(settingNames, ", "))
 			case set[n]:
-				return usagef("--%s and --unset %s in one command", n, n)
+				return nil, usagef("--%s and --unset %s in one command", n, n)
 			}
-			unset[n] = true
+			p.Unset = append(p.Unset, settingFields[n])
 		}
 	}
-
 	if set["user"] {
 		if f.user == "" {
-			return usagef("--user needs a value (use --unset user to inherit)")
+			return nil, usagef("--user needs a value (use --unset user to inherit)")
 		}
-		s.User = &f.user
+		p.User = &f.user
 	}
 	if set["port"] {
-		p, err := strconv.Atoi(f.port)
-		if err != nil || p < 1 || p > 65535 {
-			return usagef("--port must be 1-65535, got %q", f.port)
+		port, err := strconv.ParseInt(f.port, 10, 32)
+		if err != nil || port < 1 || port > 65535 {
+			return nil, usagef("--port must be 1-65535, got %q", f.port)
 		}
-		s.Port = &p
+		p.Port = ptr(int32(port))
 	}
 	if set["env"] {
-		switch core.Env(f.env) {
-		case "dev", "staging", "prod":
-			e := core.Env(f.env)
-			s.Env = &e
-		default:
-			return usagef("--env must be dev, staging or prod, got %q", f.env)
+		e, ok := envs[f.env]
+		if !ok {
+			return nil, usagef("--env must be dev, staging or prod, got %q", f.env)
 		}
+		p.Env = &e
 	}
 	if set["identity"] {
-		id, err := core.LookupIdentity(c, f.identity)
-		if err != nil {
-			return fmt.Errorf("--identity: %w", err)
-		}
-		s.IdentityID = &id
+		p.IdentityRef = &f.identity
 	}
 	if set["jump"] {
-		id, err := core.LookupHost(c, f.jump)
-		if err != nil {
-			return fmt.Errorf("--jump: %w", err)
-		}
-		s.JumpHostID = &id
+		p.JumpHostRef = &f.jump
 	}
-
-	if unset["user"] {
-		s.User = nil
-	}
-	if unset["port"] {
-		s.Port = nil
-	}
-	if unset["identity"] {
-		s.IdentityID = nil
-	}
-	if unset["jump"] {
-		s.JumpHostID = nil
-	}
-	if unset["env"] {
-		s.Env = nil
-	}
-	return nil
+	return p, nil
 }
+
+// settingFlagNames maps the request fields of a settings patch at prefix to the flags that set them.
+func settingFlagNames(prefix string, more map[string]string) map[string]string {
+	m := map[string]string{prefix + ".identity_ref": "--identity", prefix + ".jump_host_ref": "--jump"}
+	maps.Copy(m, more)
+	return m
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func plural(n int, word string) string {
 	if n == 1 {

@@ -1,9 +1,10 @@
 // Package tui is the terminal host browser: the group tree, details, search and
-// connect. It only shows the catalog; resolution and paths come from core.
+// connect. It only shows the catalog; resolution and paths come from the app API.
 package tui
 
 import (
 	"cmp"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,11 +12,12 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/anasaljboor/tazsh/internal/core"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
-// Loader reads the catalog and defaults; the TUI calls it at start and on reload.
-type Loader func() (*core.Catalog, core.Defaults, error)
+// Loader reads the catalog and every host's resolution (catalog.get); the TUI
+// calls it at start and on reload.
+type Loader func() (*pb.GetCatalogResponse, error)
 
 // Connector starts a session to a host. The command it returns runs the
 // session and ends with a SessionEnded.
@@ -47,8 +49,15 @@ type row struct {
 }
 
 type resolved struct {
-	cfg core.EffectiveConfig
+	cfg *pb.EffectiveConfig
 	err error
+}
+
+// catalog is a catalog.get response indexed by ID.
+type catalog struct {
+	Hosts      map[string]*pb.Host
+	Groups     map[string]*pb.Group
+	Identities map[string]*pb.Identity
 }
 
 // Model is the bubbletea model of the host browser.
@@ -57,8 +66,7 @@ type Model struct {
 	conn Connector
 	st   styles
 
-	c   *core.Catalog
-	d   core.Defaults
+	c   *catalog
 	res map[string]resolved // host ID -> resolution
 
 	open    map[string]bool // group ID -> expanded; missing = the default (top level open)
@@ -90,15 +98,28 @@ func New(load Loader, conn Connector) (Model, error) {
 func (m Model) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
 func (m *Model) reload() error {
-	c, d, err := m.load()
+	resp, err := m.load()
 	if err != nil {
 		return err
 	}
-	m.c, m.d = c, d
+	c := &catalog{Hosts: map[string]*pb.Host{}, Groups: map[string]*pb.Group{}, Identities: map[string]*pb.Identity{}}
+	for _, h := range resp.GetCatalog().GetHosts() {
+		c.Hosts[h.GetId()] = h
+	}
+	for _, g := range resp.GetCatalog().GetGroups() {
+		c.Groups[g.GetId()] = g
+	}
+	for _, i := range resp.GetCatalog().GetIdentities() {
+		c.Identities[i.GetId()] = i
+	}
+	m.c = c
 	m.res = make(map[string]resolved, len(c.Hosts))
-	for id := range c.Hosts {
-		cfg, err := core.Resolve(c, id, d)
-		m.res[id] = resolved{cfg, err}
+	for _, r := range resp.GetResolutions() {
+		res := resolved{cfg: r.GetConfig()}
+		if r.GetError() != nil {
+			res.err = errors.New(r.GetError().GetMessage())
+		}
+		m.res[r.GetHostId()] = res
 	}
 	if _, ok := c.Hosts[m.selHost]; !ok {
 		m.selHost = ""
@@ -113,11 +134,11 @@ func (m *Model) reload() error {
 	return nil
 }
 
-func (m *Model) isOpen(g core.Group) bool {
-	if v, ok := m.open[g.ID]; ok {
+func (m *Model) isOpen(g *pb.Group) bool {
+	if v, ok := m.open[g.GetId()]; ok {
 		return v
 	}
-	return g.ParentID == nil
+	return g.ParentId == nil
 }
 
 // rebuild lays out the visible tree: groups first, then hosts, each by name.
@@ -127,29 +148,29 @@ func (m *Model) rebuild() {
 	if m.cursor < len(m.rows) {
 		cur = m.rows[m.cursor]
 	}
-	groups := map[string][]core.Group{}
+	groups := map[string][]*pb.Group{}
 	for _, g := range m.c.Groups {
-		groups[deref(g.ParentID)] = append(groups[deref(g.ParentID)], g)
+		groups[deref(g.ParentId)] = append(groups[deref(g.ParentId)], g)
 	}
-	hosts := map[string][]core.Host{}
+	hosts := map[string][]*pb.Host{}
 	for _, h := range m.c.Hosts {
-		hosts[deref(h.GroupID)] = append(hosts[deref(h.GroupID)], h)
+		hosts[deref(h.GroupId)] = append(hosts[deref(h.GroupId)], h)
 	}
 	m.rows = m.rows[:0]
 	var walk func(parent string, depth int)
 	walk = func(parent string, depth int) {
 		gs := groups[parent]
-		slices.SortFunc(gs, func(a, b core.Group) int { return cmp.Compare(a.Name, b.Name) })
+		slices.SortFunc(gs, func(a, b *pb.Group) int { return cmp.Compare(a.Name, b.Name) })
 		for _, g := range gs {
-			m.rows = append(m.rows, row{groupRow, g.ID, depth})
+			m.rows = append(m.rows, row{groupRow, g.Id, depth})
 			if m.isOpen(g) {
-				walk(g.ID, depth+1) // Load validates the catalog, so groups have no cycles
+				walk(g.Id, depth+1) // the store validates the catalog, so groups have no cycles
 			}
 		}
 		hs := hosts[parent]
-		slices.SortFunc(hs, func(a, b core.Host) int { return cmp.Compare(a.Name, b.Name) })
+		slices.SortFunc(hs, func(a, b *pb.Host) int { return cmp.Compare(a.Name, b.Name) })
 		for _, h := range hs {
-			m.rows = append(m.rows, row{hostRow, h.ID, depth})
+			m.rows = append(m.rows, row{hostRow, h.Id, depth})
 		}
 	}
 	walk("", 0)
@@ -166,11 +187,13 @@ func (m *Model) find(k kind, id string) int {
 // reveal opens the groups above hostID and puts the cursor on it.
 func (m *Model) reveal(hostID string) {
 	if h, ok := m.c.Hosts[hostID]; ok {
-		for id := h.GroupID; id != nil; id = m.c.Groups[*id].ParentID {
+		for id := h.GroupId; id != nil; {
 			m.open[*id] = true
-			if _, ok := m.c.Groups[*id]; !ok {
+			g, ok := m.c.Groups[*id]
+			if !ok {
 				break
 			}
+			id = g.ParentId
 		}
 	}
 	m.rebuild()
@@ -196,8 +219,8 @@ func (m *Model) selected() (row, bool) {
 func (m *Model) runSearch() {
 	cands := make([]candidate, 0, len(m.c.Hosts))
 	for id, h := range m.c.Hosts {
-		cands = append(cands, candidate{id: id, path: core.HostPath(m.c, id), address: h.Address,
-			tags: h.Tags, env: string(m.res[id].cfg.Env)})
+		cands = append(cands, candidate{id: id, path: h.GetPath(), address: h.GetAddress(),
+			tags: h.GetTags(), env: envName(m.res[id].cfg.GetEnv())})
 	}
 	m.results = m.results[:0]
 	for _, id := range search(cands, m.query) {
@@ -301,9 +324,9 @@ func (m Model) treeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 func (m *Model) toParent(r row) {
 	var parent *string
 	if r.kind == hostRow {
-		parent = m.c.Hosts[r.id].GroupID
+		parent = m.c.Hosts[r.id].GroupId
 	} else {
-		parent = m.c.Groups[r.id].ParentID
+		parent = m.c.Groups[r.id].ParentId
 	}
 	if parent != nil {
 		if i := m.find(groupRow, *parent); i >= 0 {

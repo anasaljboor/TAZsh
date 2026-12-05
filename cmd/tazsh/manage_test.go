@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 // ok runs a command that must succeed and returns its stdout.
@@ -85,7 +86,7 @@ func TestHostShow(t *testing.T) {
 
 	ok(t, "host", "mv", "db-1", "--top")
 	got := show(t, "db-1")
-	for _, want := range []string{"db-1   (ID)\n", "  env       -\n", "  identity  -\n", "  user      " + defaults(core.Defaults{}).User} {
+	for _, want := range []string{"db-1   (ID)\n", "  env       -\n", "  identity  -\n", "  user      " + osUser()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("after mv --top, lacks %q:\n%s", want, got)
 		}
@@ -209,21 +210,12 @@ func TestAmbiguousName(t *testing.T) {
 	fails(t, 1, "host", "show", "nope")
 }
 
+// A change that loses a race keeps the CLI's wording; app/ tests the race itself.
 func TestConcurrentChange(t *testing.T) {
-	acme(t)
 	var out strings.Builder
-	// Simulate another tazsh saving between this command's load and save.
-	err := change(&out, func(c *core.Catalog) (string, error) {
-		ok(t, "host", "add", "other", "--address", "10.0.0.20")
-		g := core.Group{ID: core.NewID("g"), Name: "Mine"}
-		c.Groups[g.ID] = g
-		return "added group Mine", nil
-	})
-	if err == nil || err.Error() != "catalog changed by another tazsh; run the command again" {
-		t.Errorf("err = %v", err)
-	}
-	if strings.Contains(ok(t, "group", "ls"), "Mine") {
-		t.Error("conflicting change was saved")
+	err := changed(&out, nil, &app.Error{Code: pb.ErrorCode_ERROR_CODE_CONFLICT, Message: "catalog changed since revision 1 (now 2)"}, nil, nil)
+	if err == nil || err.Error() != "catalog changed by another tazsh; run the command again" || out.Len() != 0 {
+		t.Errorf("err = %v, output %q", err, out.String())
 	}
 }
 

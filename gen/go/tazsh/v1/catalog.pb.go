@@ -1024,6 +1024,7 @@ func (x *ResolveHostRequest) GetHostRef() string {
 type ResolveHostResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Config        *EffectiveConfig       `protobuf:"bytes,1,opt,name=config,proto3" json:"config,omitempty"`
+	Host          *Host                  `protobuf:"bytes,2,opt,name=host,proto3" json:"host,omitempty"` // the host itself, e.g. for its tags
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1061,6 +1062,13 @@ func (*ResolveHostResponse) Descriptor() ([]byte, []int) {
 func (x *ResolveHostResponse) GetConfig() *EffectiveConfig {
 	if x != nil {
 		return x.Config
+	}
+	return nil
+}
+
+func (x *ResolveHostResponse) GetHost() *Host {
+	if x != nil {
+		return x.Host
 	}
 	return nil
 }
@@ -1246,9 +1254,10 @@ const file_tazsh_v1_catalog_proto_rawDesc = "" +
 	"\acatalog\x18\x01 \x01(\v2\x11.tazsh.v1.CatalogR\acatalog\x126\n" +
 	"\vresolutions\x18\x02 \x03(\v2\x14.tazsh.v1.ResolutionR\vresolutions\"/\n" +
 	"\x12ResolveHostRequest\x12\x19\n" +
-	"\bhost_ref\x18\x01 \x01(\tR\ahostRef\"H\n" +
+	"\bhost_ref\x18\x01 \x01(\tR\ahostRef\"l\n" +
 	"\x13ResolveHostResponse\x121\n" +
-	"\x06config\x18\x01 \x01(\v2\x19.tazsh.v1.EffectiveConfigR\x06config\"!\n" +
+	"\x06config\x18\x01 \x01(\v2\x19.tazsh.v1.EffectiveConfigR\x06config\x12\"\n" +
+	"\x04host\x18\x02 \x01(\v2\x0e.tazsh.v1.HostR\x04host\"!\n" +
 	"\rLookupRequest\x12\x10\n" +
 	"\x03ref\x18\x01 \x01(\tR\x03ref\"4\n" +
 	"\x0eLookupResponse\x12\x0e\n" +
@@ -1325,11 +1334,12 @@ var file_tazsh_v1_catalog_proto_depIdxs = []int32{
 	7,  // 19: tazsh.v1.GetCatalogResponse.catalog:type_name -> tazsh.v1.Catalog
 	11, // 20: tazsh.v1.GetCatalogResponse.resolutions:type_name -> tazsh.v1.Resolution
 	10, // 21: tazsh.v1.ResolveHostResponse.config:type_name -> tazsh.v1.EffectiveConfig
-	22, // [22:22] is the sub-list for method output_type
-	22, // [22:22] is the sub-list for method input_type
-	22, // [22:22] is the sub-list for extension type_name
-	22, // [22:22] is the sub-list for extension extendee
-	0,  // [0:22] is the sub-list for field type_name
+	4,  // 22: tazsh.v1.ResolveHostResponse.host:type_name -> tazsh.v1.Host
+	23, // [23:23] is the sub-list for method output_type
+	23, // [23:23] is the sub-list for method input_type
+	23, // [23:23] is the sub-list for extension type_name
+	23, // [23:23] is the sub-list for extension extendee
+	0,  // [0:23] is the sub-list for field type_name
 }
 
 func init() { file_tazsh_v1_catalog_proto_init() }

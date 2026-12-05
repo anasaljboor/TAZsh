@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anasaljboor/tazsh/internal/core"
-	"github.com/anasaljboor/tazsh/internal/store"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 const fixture = "testdata/hosts.conf"
@@ -74,7 +74,7 @@ func TestImportWarningsHaveLines(t *testing.T) {
 }
 
 func TestImportThenLs(t *testing.T) {
-	h := home(t)
+	home(t)
 	code, out, errOut := tazsh(t, "", "import", "--group", "Lab", fixture)
 	if code != 0 {
 		t.Fatalf("import exit %d: %s", code, errOut)
@@ -82,7 +82,7 @@ func TestImportThenLs(t *testing.T) {
 	if !strings.Contains(out, "+tags web: #edge #eu\n") {
 		t.Errorf("import report lacks the +tags line:\n%s", out)
 	}
-	markProd(t, filepath.Join(h, "tazsh.db"), "db")
+	markProd(t, "db")
 
 	code, out, errOut = tazsh(t, "", "ls")
 	if code != 0 {
@@ -128,41 +128,37 @@ func TestLsWithoutDatabase(t *testing.T) {
 
 func TestLsShowsUnresolvableHost(t *testing.T) {
 	var out bytes.Buffer
-	c := &core.Catalog{Hosts: map[string]core.Host{
-		"h_a": {ID: "h_a", Name: "loop", Address: "10.0.0.1", Settings: core.Settings{JumpHostID: ptr("h_a")}},
-	}}
-	printTree(&out, c, core.Defaults{User: "me", Port: 22})
+	printTree(&out, app.ResolveCatalog(&pb.Catalog{Defaults: &pb.Defaults{User: "me", Port: 22}, Hosts: []*pb.Host{
+		{Id: "h_a", Name: "loop", Address: "10.0.0.1", Settings: &pb.Settings{JumpHostId: ptr("h_a")}},
+	}}))
 	if !strings.Contains(out.String(), "loop  error: ") {
 		t.Errorf("output:\n%s", out.String())
 	}
 }
 
-// markProd sets Env prod and a tag on one host, the way a later UI would.
-func markProd(t *testing.T, path, name string) {
+// markProd sets Env prod and replaces the tags of one host, the way a later UI would.
+func markProd(t *testing.T, name string) {
 	t.Helper()
 	ctx := context.Background()
-	s, err := store.Open(path)
+	a, err := app.New(app.Options{Paths: app.OSPaths{}}) // $TAZSH_HOME, as the CLI uses it
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = s.Close() }()
-	c, d, rev, err := s.Load(ctx)
+	defer func() { _ = a.Close() }()
+	resp, err := a.GetCatalog(ctx, &pb.GetCatalogRequest{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, h := range c.Hosts {
-		if h.Name == name {
-			h.Settings.Env = ptr(core.Env("prod"))
-			h.Tags = []string{"critical"}
-			c.Hosts[id] = h
+	for _, h := range resp.GetCatalog().GetHosts() {
+		if h.GetName() != name {
+			continue
+		}
+		patch := &pb.HostPatch{TagsRemove: h.GetTags(), TagsAdd: []string{"critical"}, Settings: &pb.SettingsPatch{Env: pb.Env_ENV_PROD.Enum()}}
+		if _, err := a.EditHost(ctx, &pb.EditHostRequest{HostRef: h.GetId(), Patch: patch}); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if _, err := s.Save(ctx, c, d, rev); err != nil {
-		t.Fatal(err)
-	}
 }
-
-func ptr[T any](v T) *T { return &v }
 
 func TestImportNothingToImport(t *testing.T) {
 	h := home(t)

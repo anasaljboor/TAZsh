@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os/exec"
 	"strings"
@@ -8,6 +9,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 	"github.com/anasaljboor/tazsh/internal/tui"
 )
 
@@ -29,7 +32,14 @@ func TestUIDetailsMatchHostShow(t *testing.T) {
 	ok(t, "host", "add", "db-1", "--address", "10.0.0.5", "--group", "acme/prod", "--tag", "db", "--tag", "eu")
 	show := strings.Split(strings.TrimSpace(ok(t, "host", "show", "db-1")), "\n")[1:] // after the header
 
-	m, err := tui.New(view, execConnector{})
+	a, err := app.New(app.Options{Paths: app.OSPaths{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = a.Close() }()
+	m, err := tui.New(func() (*pb.GetCatalogResponse, error) {
+		return a.GetCatalog(context.Background(), &pb.GetCatalogRequest{})
+	}, execConnector{})
 	if err != nil {
 		t.Fatal(err)
 	}

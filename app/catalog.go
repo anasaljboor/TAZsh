@@ -13,17 +13,29 @@ func (a *App) GetCatalog(ctx context.Context, _ *pb.GetCatalogRequest) (*pb.GetC
 	if err != nil {
 		return nil, err
 	}
-	out := &pb.GetCatalogResponse{Catalog: toCatalog(s.c, s.d, int64(s.rev))}
+	return resolveAll(s.c, s.d, int64(s.rev)), nil
+}
+
+// ResolveCatalog is the catalog.get response for a catalog held as data (one a front end
+// built or received), without the store: paths and resolutions are worked out from c alone.
+// Hosts that do not resolve carry their error, as in catalog.get.
+func ResolveCatalog(c *pb.Catalog) *pb.GetCatalogResponse {
+	cc, d := fromCatalog(c)
+	return resolveAll(cc, d, c.GetRevision())
+}
+
+func resolveAll(c *core.Catalog, d core.Defaults, rev int64) *pb.GetCatalogResponse {
+	out := &pb.GetCatalogResponse{Catalog: toCatalog(c, d, rev)}
 	for _, h := range out.Catalog.Hosts {
 		r := &pb.Resolution{HostId: h.Id}
-		if cfg, err := core.Resolve(s.c, h.Id, s.d); err != nil {
+		if cfg, err := core.Resolve(c, h.Id, d); err != nil {
 			r.Error = invalid("host_ref", "%v", err).Proto()
 		} else {
-			r.Config = toConfig(s.c, cfg)
+			r.Config = toConfig(c, cfg)
 		}
 		out.Resolutions = append(out.Resolutions, r)
 	}
-	return out, nil
+	return out
 }
 
 // ResolveHost works out a host's effective settings and where each comes from (host.resolve).
@@ -36,7 +48,7 @@ func (a *App) ResolveHost(ctx context.Context, req *pb.ResolveHostRequest) (*pb.
 	if err != nil {
 		return nil, err
 	}
-	return &pb.ResolveHostResponse{Config: toConfig(s.c, cfg)}, nil
+	return &pb.ResolveHostResponse{Config: toConfig(s.c, cfg), Host: toHost(s.c, s.c.Hosts[cfg.HostID])}, nil
 }
 
 func resolve(s snapshot, ref string) (core.EffectiveConfig, error) {

@@ -2,7 +2,7 @@ syntax = "proto3";
 
 package tazsh.v1;
 
-import "tazsh/v1/edit.proto";
+import "tazsh/v1/warning.proto";
 
 option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
 

@@ -127,62 +127,6 @@ func (IdentityField) EnumDescriptor() ([]byte, []int) {
 	return file_tazsh_v1_edit_proto_rawDescGZIP(), []int{1}
 }
 
-// WarningCode says what a warning is about, so front ends can word or place it.
-type WarningCode int32
-
-const (
-	WarningCode_WARNING_CODE_UNSPECIFIED   WarningCode = 0
-	WarningCode_WARNING_CODE_KEY_NOT_FOUND WarningCode = 1 // key_ref names no file (saved anyway)
-	WarningCode_WARNING_CODE_KEY_IS_PUBLIC WarningCode = 2 // key_ref ends in .pub
-	WarningCode_WARNING_CODE_IMPORT_LINE   WarningCode = 3 // a line of an imported config was skipped or changed
-	WarningCode_WARNING_CODE_IMPORT_MERGE  WarningCode = 4 // merging an import changed something
-)
-
-// Enum value maps for WarningCode.
-var (
-	WarningCode_name = map[int32]string{
-		0: "WARNING_CODE_UNSPECIFIED",
-		1: "WARNING_CODE_KEY_NOT_FOUND",
-		2: "WARNING_CODE_KEY_IS_PUBLIC",
-		3: "WARNING_CODE_IMPORT_LINE",
-		4: "WARNING_CODE_IMPORT_MERGE",
-	}
-	WarningCode_value = map[string]int32{
-		"WARNING_CODE_UNSPECIFIED":   0,
-		"WARNING_CODE_KEY_NOT_FOUND": 1,
-		"WARNING_CODE_KEY_IS_PUBLIC": 2,
-		"WARNING_CODE_IMPORT_LINE":   3,
-		"WARNING_CODE_IMPORT_MERGE":  4,
-	}
-)
-
-func (x WarningCode) Enum() *WarningCode {
-	p := new(WarningCode)
-	*p = x
-	return p
-}
-
-func (x WarningCode) String() string {
-	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
-}
-
-func (WarningCode) Descriptor() protoreflect.EnumDescriptor {
-	return file_tazsh_v1_edit_proto_enumTypes[2].Descriptor()
-}
-
-func (WarningCode) Type() protoreflect.EnumType {
-	return &file_tazsh_v1_edit_proto_enumTypes[2]
-}
-
-func (x WarningCode) Number() protoreflect.EnumNumber {
-	return protoreflect.EnumNumber(x)
-}
-
-// Deprecated: Use WarningCode.Descriptor instead.
-func (WarningCode) EnumDescriptor() ([]byte, []int) {
-	return file_tazsh_v1_edit_proto_rawDescGZIP(), []int{2}
-}
-
 // SettingsPatch changes the settings that are set and clears the ones in unset
 // (the CLI's --user ... --unset port). A field both set and in unset is INVALID_ARGUMENT.
 type SettingsPatch struct {
@@ -1046,74 +990,6 @@ func (x *RemoveIdentityRequest) GetBaseRevision() int64 {
 	return 0
 }
 
-type Warning struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          WarningCode            `protobuf:"varint,1,opt,name=code,proto3,enum=tazsh.v1.WarningCode" json:"code,omitempty"`
-	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
-	Line          int32                  `protobuf:"varint,3,opt,name=line,proto3" json:"line,omitempty"`      // WARNING_CODE_IMPORT_LINE: the line in the imported file
-	Subject       string                 `protobuf:"bytes,4,opt,name=subject,proto3" json:"subject,omitempty"` // what it is about, e.g. the key_ref
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *Warning) Reset() {
-	*x = Warning{}
-	mi := &file_tazsh_v1_edit_proto_msgTypes[14]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *Warning) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*Warning) ProtoMessage() {}
-
-func (x *Warning) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_edit_proto_msgTypes[14]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use Warning.ProtoReflect.Descriptor instead.
-func (*Warning) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_edit_proto_rawDescGZIP(), []int{14}
-}
-
-func (x *Warning) GetCode() WarningCode {
-	if x != nil {
-		return x.Code
-	}
-	return WarningCode_WARNING_CODE_UNSPECIFIED
-}
-
-func (x *Warning) GetMessage() string {
-	if x != nil {
-		return x.Message
-	}
-	return ""
-}
-
-func (x *Warning) GetLine() int32 {
-	if x != nil {
-		return x.Line
-	}
-	return 0
-}
-
-func (x *Warning) GetSubject() string {
-	if x != nil {
-		return x.Subject
-	}
-	return ""
-}
-
 // ChangeResponse answers every add, edit, move and remove.
 type ChangeResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -1128,7 +1004,7 @@ type ChangeResponse struct {
 
 func (x *ChangeResponse) Reset() {
 	*x = ChangeResponse{}
-	mi := &file_tazsh_v1_edit_proto_msgTypes[15]
+	mi := &file_tazsh_v1_edit_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1140,7 +1016,7 @@ func (x *ChangeResponse) String() string {
 func (*ChangeResponse) ProtoMessage() {}
 
 func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_edit_proto_msgTypes[15]
+	mi := &file_tazsh_v1_edit_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1153,7 +1029,7 @@ func (x *ChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ChangeResponse.ProtoReflect.Descriptor instead.
 func (*ChangeResponse) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_edit_proto_rawDescGZIP(), []int{15}
+	return file_tazsh_v1_edit_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ChangeResponse) GetId() string {
@@ -1195,7 +1071,7 @@ var File_tazsh_v1_edit_proto protoreflect.FileDescriptor
 
 const file_tazsh_v1_edit_proto_rawDesc = "" +
 	"\n" +
-	"\x13tazsh/v1/edit.proto\x12\btazsh.v1\x1a\x16tazsh/v1/catalog.proto\"\xa3\x02\n" +
+	"\x13tazsh/v1/edit.proto\x12\btazsh.v1\x1a\x16tazsh/v1/catalog.proto\x1a\x16tazsh/v1/warning.proto\"\xa3\x02\n" +
 	"\rSettingsPatch\x12\x17\n" +
 	"\x04user\x18\x01 \x01(\tH\x00R\x04user\x88\x01\x01\x12\x17\n" +
 	"\x04port\x18\x02 \x01(\x05H\x01R\x04port\x88\x01\x01\x12&\n" +
@@ -1279,12 +1155,7 @@ const file_tazsh_v1_edit_proto_rawDesc = "" +
 	"\x15RemoveIdentityRequest\x12!\n" +
 	"\fidentity_ref\x18\x01 \x01(\tR\videntityRef\x12(\n" +
 	"\rbase_revision\x18\x02 \x01(\x03H\x00R\fbaseRevision\x88\x01\x01B\x10\n" +
-	"\x0e_base_revision\"|\n" +
-	"\aWarning\x12)\n" +
-	"\x04code\x18\x01 \x01(\x0e2\x15.tazsh.v1.WarningCodeR\x04code\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\x12\x12\n" +
-	"\x04line\x18\x03 \x01(\x05R\x04line\x12\x18\n" +
-	"\asubject\x18\x04 \x01(\tR\asubject\"\xa4\x01\n" +
+	"\x0e_base_revision\"\xa4\x01\n" +
 	"\x0eChangeResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04path\x18\x02 \x01(\tR\x04path\x12#\n" +
@@ -1300,13 +1171,7 @@ const file_tazsh_v1_edit_proto_rawDesc = "" +
 	"\x11SETTING_FIELD_ENV\x10\x05*L\n" +
 	"\rIdentityField\x12\x1e\n" +
 	"\x1aIDENTITY_FIELD_UNSPECIFIED\x10\x00\x12\x1b\n" +
-	"\x17IDENTITY_FIELD_USERNAME\x10\x01*\xa8\x01\n" +
-	"\vWarningCode\x12\x1c\n" +
-	"\x18WARNING_CODE_UNSPECIFIED\x10\x00\x12\x1e\n" +
-	"\x1aWARNING_CODE_KEY_NOT_FOUND\x10\x01\x12\x1e\n" +
-	"\x1aWARNING_CODE_KEY_IS_PUBLIC\x10\x02\x12\x1c\n" +
-	"\x18WARNING_CODE_IMPORT_LINE\x10\x03\x12\x1d\n" +
-	"\x19WARNING_CODE_IMPORT_MERGE\x10\x04B6Z4github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1b\x06proto3"
+	"\x17IDENTITY_FIELD_USERNAME\x10\x01B6Z4github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1b\x06proto3"
 
 var (
 	file_tazsh_v1_edit_proto_rawDescOnce sync.Once
@@ -1320,49 +1185,47 @@ func file_tazsh_v1_edit_proto_rawDescGZIP() []byte {
 	return file_tazsh_v1_edit_proto_rawDescData
 }
 
-var file_tazsh_v1_edit_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_tazsh_v1_edit_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_tazsh_v1_edit_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_tazsh_v1_edit_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_tazsh_v1_edit_proto_goTypes = []any{
 	(SettingField)(0),             // 0: tazsh.v1.SettingField
 	(IdentityField)(0),            // 1: tazsh.v1.IdentityField
-	(WarningCode)(0),              // 2: tazsh.v1.WarningCode
-	(*SettingsPatch)(nil),         // 3: tazsh.v1.SettingsPatch
-	(*HostPatch)(nil),             // 4: tazsh.v1.HostPatch
-	(*GroupPatch)(nil),            // 5: tazsh.v1.GroupPatch
-	(*IdentityPatch)(nil),         // 6: tazsh.v1.IdentityPatch
-	(*AddHostRequest)(nil),        // 7: tazsh.v1.AddHostRequest
-	(*EditHostRequest)(nil),       // 8: tazsh.v1.EditHostRequest
-	(*MoveHostRequest)(nil),       // 9: tazsh.v1.MoveHostRequest
-	(*RemoveHostRequest)(nil),     // 10: tazsh.v1.RemoveHostRequest
-	(*AddGroupRequest)(nil),       // 11: tazsh.v1.AddGroupRequest
-	(*EditGroupRequest)(nil),      // 12: tazsh.v1.EditGroupRequest
-	(*RemoveGroupRequest)(nil),    // 13: tazsh.v1.RemoveGroupRequest
-	(*AddIdentityRequest)(nil),    // 14: tazsh.v1.AddIdentityRequest
-	(*EditIdentityRequest)(nil),   // 15: tazsh.v1.EditIdentityRequest
-	(*RemoveIdentityRequest)(nil), // 16: tazsh.v1.RemoveIdentityRequest
-	(*Warning)(nil),               // 17: tazsh.v1.Warning
-	(*ChangeResponse)(nil),        // 18: tazsh.v1.ChangeResponse
-	(Env)(0),                      // 19: tazsh.v1.Env
+	(*SettingsPatch)(nil),         // 2: tazsh.v1.SettingsPatch
+	(*HostPatch)(nil),             // 3: tazsh.v1.HostPatch
+	(*GroupPatch)(nil),            // 4: tazsh.v1.GroupPatch
+	(*IdentityPatch)(nil),         // 5: tazsh.v1.IdentityPatch
+	(*AddHostRequest)(nil),        // 6: tazsh.v1.AddHostRequest
+	(*EditHostRequest)(nil),       // 7: tazsh.v1.EditHostRequest
+	(*MoveHostRequest)(nil),       // 8: tazsh.v1.MoveHostRequest
+	(*RemoveHostRequest)(nil),     // 9: tazsh.v1.RemoveHostRequest
+	(*AddGroupRequest)(nil),       // 10: tazsh.v1.AddGroupRequest
+	(*EditGroupRequest)(nil),      // 11: tazsh.v1.EditGroupRequest
+	(*RemoveGroupRequest)(nil),    // 12: tazsh.v1.RemoveGroupRequest
+	(*AddIdentityRequest)(nil),    // 13: tazsh.v1.AddIdentityRequest
+	(*EditIdentityRequest)(nil),   // 14: tazsh.v1.EditIdentityRequest
+	(*RemoveIdentityRequest)(nil), // 15: tazsh.v1.RemoveIdentityRequest
+	(*ChangeResponse)(nil),        // 16: tazsh.v1.ChangeResponse
+	(Env)(0),                      // 17: tazsh.v1.Env
+	(*Warning)(nil),               // 18: tazsh.v1.Warning
 }
 var file_tazsh_v1_edit_proto_depIdxs = []int32{
-	19, // 0: tazsh.v1.SettingsPatch.env:type_name -> tazsh.v1.Env
+	17, // 0: tazsh.v1.SettingsPatch.env:type_name -> tazsh.v1.Env
 	0,  // 1: tazsh.v1.SettingsPatch.unset:type_name -> tazsh.v1.SettingField
-	3,  // 2: tazsh.v1.HostPatch.settings:type_name -> tazsh.v1.SettingsPatch
-	3,  // 3: tazsh.v1.GroupPatch.settings:type_name -> tazsh.v1.SettingsPatch
+	2,  // 2: tazsh.v1.HostPatch.settings:type_name -> tazsh.v1.SettingsPatch
+	2,  // 3: tazsh.v1.GroupPatch.settings:type_name -> tazsh.v1.SettingsPatch
 	1,  // 4: tazsh.v1.IdentityPatch.unset:type_name -> tazsh.v1.IdentityField
-	4,  // 5: tazsh.v1.AddHostRequest.host:type_name -> tazsh.v1.HostPatch
-	4,  // 6: tazsh.v1.EditHostRequest.patch:type_name -> tazsh.v1.HostPatch
-	5,  // 7: tazsh.v1.AddGroupRequest.group:type_name -> tazsh.v1.GroupPatch
-	5,  // 8: tazsh.v1.EditGroupRequest.patch:type_name -> tazsh.v1.GroupPatch
-	6,  // 9: tazsh.v1.AddIdentityRequest.identity:type_name -> tazsh.v1.IdentityPatch
-	6,  // 10: tazsh.v1.EditIdentityRequest.patch:type_name -> tazsh.v1.IdentityPatch
-	2,  // 11: tazsh.v1.Warning.code:type_name -> tazsh.v1.WarningCode
-	17, // 12: tazsh.v1.ChangeResponse.warnings:type_name -> tazsh.v1.Warning
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	3,  // 5: tazsh.v1.AddHostRequest.host:type_name -> tazsh.v1.HostPatch
+	3,  // 6: tazsh.v1.EditHostRequest.patch:type_name -> tazsh.v1.HostPatch
+	4,  // 7: tazsh.v1.AddGroupRequest.group:type_name -> tazsh.v1.GroupPatch
+	4,  // 8: tazsh.v1.EditGroupRequest.patch:type_name -> tazsh.v1.GroupPatch
+	5,  // 9: tazsh.v1.AddIdentityRequest.identity:type_name -> tazsh.v1.IdentityPatch
+	5,  // 10: tazsh.v1.EditIdentityRequest.patch:type_name -> tazsh.v1.IdentityPatch
+	18, // 11: tazsh.v1.ChangeResponse.warnings:type_name -> tazsh.v1.Warning
+	12, // [12:12] is the sub-list for method output_type
+	12, // [12:12] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_tazsh_v1_edit_proto_init() }
@@ -1371,6 +1234,7 @@ func file_tazsh_v1_edit_proto_init() {
 		return
 	}
 	file_tazsh_v1_catalog_proto_init()
+	file_tazsh_v1_warning_proto_init()
 	file_tazsh_v1_edit_proto_msgTypes[0].OneofWrappers = []any{}
 	file_tazsh_v1_edit_proto_msgTypes[1].OneofWrappers = []any{}
 	file_tazsh_v1_edit_proto_msgTypes[2].OneofWrappers = []any{}
@@ -1390,8 +1254,8 @@ func file_tazsh_v1_edit_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tazsh_v1_edit_proto_rawDesc), len(file_tazsh_v1_edit_proto_rawDesc)),
-			NumEnums:      3,
-			NumMessages:   16,
+			NumEnums:      2,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -3,6 +3,7 @@ syntax = "proto3";
 package tazsh.v1;
 
 import "tazsh/v1/catalog.proto";
+import "tazsh/v1/warning.proto";
 
 option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
 
@@ -123,22 +124,6 @@ message EditIdentityRequest {
 message RemoveIdentityRequest {
   string identity_ref = 1;
   optional int64 base_revision = 2;
-}
-
-// WarningCode says what a warning is about, so front ends can word or place it.
-enum WarningCode {
-  WARNING_CODE_UNSPECIFIED = 0;
-  WARNING_CODE_KEY_NOT_FOUND = 1; // key_ref names no file (saved anyway)
-  WARNING_CODE_KEY_IS_PUBLIC = 2; // key_ref ends in .pub
-  WARNING_CODE_IMPORT_LINE = 3; // a line of an imported config was skipped or changed
-  WARNING_CODE_IMPORT_MERGE = 4; // merging an import changed something
-}
-
-message Warning {
-  WarningCode code = 1;
-  string message = 2;
-  int32 line = 3; // WARNING_CODE_IMPORT_LINE: the line in the imported file
-  string subject = 4; // what it is about, e.g. the key_ref
 }
 
 // ChangeResponse answers every add, edit, move and remove.

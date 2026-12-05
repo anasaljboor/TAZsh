@@ -13,7 +13,31 @@ linters:
     - gosec
     - errorlint
     - wrapcheck
+    - depguard
   settings:
+    wrapcheck:
+      # app/ errors carry their full message (and a code); front ends print them as they are.
+      ignore-package-globs:
+        - github.com/anasaljboor/tazsh/app
+    depguard:
+      rules:
+        # Front ends call only app/ and the generated types (docs/ARCHITECTURE.md, spec 007).
+        frontends:
+          files:
+            - "**/cmd/**"
+            - "**/internal/tui/**"
+            # ponytail: connect still dials through sshx; spec 007 part 4 moves it onto the session API.
+            - "!**/cmd/tazsh/connect.go"
+            - "!**/cmd/tazsh/connect_test.go"
+          deny:
+            - pkg: github.com/anasaljboor/tazsh/internal/core
+              desc: front ends use app/, not the domain
+            - pkg: github.com/anasaljboor/tazsh/internal/store
+              desc: front ends use app/, not the database
+            - pkg: github.com/anasaljboor/tazsh/internal/importer
+              desc: front ends use app/ (catalog.import)
+            - pkg: github.com/anasaljboor/tazsh/internal/sshx$
+              desc: front ends use app/; tests may use internal/sshx/sshxtest
     errcheck:
       # Terminal output: a failed write to stdout/stderr has no useful recovery.
       # Files are written through SQLite, never with fmt.

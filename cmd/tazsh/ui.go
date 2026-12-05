@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,11 +12,13 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"golang.org/x/term"
 
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 	"github.com/anasaljboor/tazsh/internal/tui"
 )
 
 // cmdUI runs the host browser full screen. It only reads the catalog.
-func cmdUI(stdin io.Reader, stdout, stderr io.Writer) error {
+func cmdUI(a *app.App, stdin io.Reader, stdout, stderr io.Writer) error {
 	in, inOK := terminal(stdin)
 	out, outOK := terminal(stdout)
 	if !inOK || !outOK {
@@ -25,9 +28,12 @@ func cmdUI(stdin io.Reader, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("ui: find the tazsh binary: %w", err)
 	}
-	m, err := tui.New(view, execConnector{exe: exe, stderr: stderr})
+	load := func() (*pb.GetCatalogResponse, error) {
+		return a.GetCatalog(context.Background(), &pb.GetCatalogRequest{})
+	}
+	m, err := tui.New(load, execConnector{exe: exe, stderr: stderr})
 	if err != nil {
-		return err //nolint:wrapcheck // view's errors already say what failed
+		return err //nolint:wrapcheck // the app's errors already say what failed
 	}
 	if _, err := tea.NewProgram(m, tea.WithInput(in), tea.WithOutput(out)).Run(); err != nil {
 		return fmt.Errorf("ui: %w", err)

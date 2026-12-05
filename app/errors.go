@@ -18,6 +18,7 @@ type Error struct {
 	Dependants []string // IN_USE: "host acme / prod / db-1", "group acme"
 	Tried      []string // AUTH_FAILED
 	Mismatch   *pb.HostKeyMismatch
+	Warnings   []*pb.Warning // raised before the request failed
 }
 
 func (e *Error) Error() string { return e.Message }
@@ -25,7 +26,7 @@ func (e *Error) Error() string { return e.Message }
 // Proto is e as it crosses the API.
 func (e *Error) Proto() *pb.Error {
 	return &pb.Error{Code: e.Code, Message: e.Message, Field: e.Field, Candidates: e.Candidates,
-		Dependants: e.Dependants, Tried: e.Tried, HostKeyMismatch: e.Mismatch}
+		Dependants: e.Dependants, Tried: e.Tried, HostKeyMismatch: e.Mismatch, Warnings: e.Warnings}
 }
 
 func errorf(code pb.ErrorCode, format string, a ...any) *Error {

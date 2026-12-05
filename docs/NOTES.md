@@ -68,3 +68,17 @@ Contract choices made inside "names indicative" (say if any should change):
 - Refs are plain strings (`host_ref`), not a one-field `Ref` message.
 - `Paths` is an interface (`Database`, `Home`); `Clock` and `Prompter` are left out until something uses them (part 4).
 - Not enforced yet: `buf breaking` in CI (needs main's history in the CI checkout); the rule is written in the protos.
+
+### 2026-12-05 — spec 007 part 3 done on `feat/007-frontends`
+
+The CLI (all commands but `connect`) and the TUI now call only `app/`; depguard enforces it (`connect.go` exempt until part 4).
+All CLI and TUI tests and goldens pass without edits to expected output; `make e2e` and the spec 006 manual check pass.
+`core.Details` moved to `tui.Details` (shared by `host show` and the TUI). Key-path warnings now also come back on errors (`Error.warnings`).
+
+Differences no test sees, all on failure paths:
+- `import` that fails after parsing (database unreadable, lost race, save refused) prints only the error, not the summary and report first.
+- With both a bad flag value and an unknown reference (`host edit nope --port 0`), the bad flag is reported (exit 2), not the reference;
+  a usage error no longer creates the database as a side effect.
+- `ls` on a database that exists but was never saved to prints the "no hosts yet" hint instead of nothing.
+- `import` refuses files over 16 MiB (the file now crosses the API as bytes).
+- `importError` in the CLI tells database errors from import errors by their "... database:" prefix; a field on app.Error would be cleaner if it grows.

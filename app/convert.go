@@ -118,3 +118,32 @@ func toConfig(c *core.Catalog, cfg core.EffectiveConfig) *pb.EffectiveConfig {
 	}
 	return out
 }
+
+func fromSettings(s *pb.Settings) core.Settings {
+	if s == nil {
+		return core.Settings{}
+	}
+	out := core.Settings{User: s.User, IdentityID: s.IdentityId, JumpHostID: s.JumpHostId,
+		Port: mapPtr(s.Port, func(p int32) int { return int(p) })}
+	if s.Env != nil {
+		e, _ := fromEnv(s.GetEnv()) // unknown: no env
+		out.Env = &e
+	}
+	return out
+}
+
+// fromCatalog is c as the core sees it; paths in c are ignored.
+func fromCatalog(c *pb.Catalog) (*core.Catalog, core.Defaults) {
+	out := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
+	for _, h := range c.GetHosts() {
+		out.Hosts[h.GetId()] = core.Host{ID: h.GetId(), Name: h.GetName(), Address: h.GetAddress(), GroupID: h.GroupId,
+			Tags: h.GetTags(), Settings: fromSettings(h.GetSettings())}
+	}
+	for _, g := range c.GetGroups() {
+		out.Groups[g.GetId()] = core.Group{ID: g.GetId(), Name: g.GetName(), ParentID: g.ParentId, Settings: fromSettings(g.GetSettings())}
+	}
+	for _, i := range c.GetIdentities() {
+		out.Identities[i.GetId()] = core.Identity{ID: i.GetId(), Name: i.GetName(), Username: i.Username, KeyRef: i.GetKeyRef()}
+	}
+	return out, core.Defaults{User: c.GetDefaults().GetUser(), Port: int(c.GetDefaults().GetPort())}
+}
