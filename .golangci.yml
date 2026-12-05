@@ -29,6 +29,9 @@ linters:
             # ponytail: connect still dials through sshx; spec 007 part 4 moves it onto the session API.
             - "!**/cmd/tazsh/connect.go"
             - "!**/cmd/tazsh/connect_test.go"
+            - "!**/cmd/tazsh/terminal.go"
+            - "!**/cmd/tazsh/terminal_test.go"
+            - "!**/cmd/tazsh/resize_*.go"
           deny:
             - pkg: github.com/anasaljboor/tazsh/internal/core
               desc: front ends use app/, not the domain

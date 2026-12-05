@@ -60,19 +60,19 @@ func (a Auth) Methods() (ssh.ClientAuthCallback, func()) {
 		}
 		// Never nil, nil: x/crypto would then return the last method's error, which for a
 		// keyboard-interactive the server fails at once is "unexpected message type 51".
-		return nil, &authError{User: a.User, Tried: tried}
+		return nil, &AuthError{User: a.User, Tried: tried}
 	}
 	return cb, st.done
 }
 
-// authError means the server refused every method there was to try. Tried names
+// AuthError means the server refused every method there was to try. Tried names
 // the methods (key paths, never key material), in order.
-type authError struct {
+type AuthError struct {
 	User  string
 	Tried []string
 }
 
-func (e *authError) Error() string {
+func (e *AuthError) Error() string {
 	tried := strings.Join(e.Tried, ", ")
 	if tried == "" {
 		tried = "nothing the server accepts"
@@ -214,7 +214,7 @@ func (st *authState) loadKey() (any, error) {
 		return nil, fmt.Errorf("identity %q: key file %s is encrypted and there is no terminal to ask for the passphrase", id.Name, path)
 	}
 	for range maxSecretTries {
-		pass, err := st.a.Prompter.Prompt(fmt.Sprintf("Passphrase for %s: ", id.KeyRef), true)
+		pass, err := st.a.Prompter.Prompt(Question{Kind: PromptPassphrase, Message: fmt.Sprintf("Passphrase for %s: ", id.KeyRef), Secret: true})
 		if err != nil {
 			return nil, fmt.Errorf("identity %q: passphrase: %w", id.Name, err)
 		}
@@ -242,7 +242,7 @@ func (st *authState) keyboardMethod() ssh.AuthMethod {
 		}
 		answers := make([]string, len(questions))
 		for i, q := range questions {
-			b, err := st.a.Prompter.Prompt(who+escape(q, false), !echos[i])
+			b, err := st.a.Prompter.Prompt(Question{Kind: PromptKeyboardInteractive, Message: who + escape(q, false), Secret: !echos[i]})
 			if err != nil {
 				return nil, fmt.Errorf("keyboard-interactive: %w", err)
 			}
@@ -277,7 +277,7 @@ func (st *authState) passwordMethod() ssh.AuthMethod {
 		return nil
 	}
 	return ssh.RetryableAuthMethod(ssh.PasswordCallback(func() (string, error) {
-		b, err := st.a.Prompter.Prompt(fmt.Sprintf("Password for %s@%s: ", st.a.User, st.a.Host), true)
+		b, err := st.a.Prompter.Prompt(Question{Kind: PromptPassword, Message: fmt.Sprintf("Password for %s@%s: ", st.a.User, st.a.Host), Secret: true})
 		if err != nil {
 			return "", fmt.Errorf("password: %w", err)
 		}

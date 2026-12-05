@@ -74,10 +74,11 @@ func (h *HostKeys) Callback() ssh.HostKeyCallback {
 		case err == nil:
 			return nil
 		case errors.As(err, &revoked):
-			return fmt.Errorf("host key of %s is revoked (%s:%d); refusing to connect",
-				hostname, revoked.Revoked.Filename, revoked.Revoked.Line)
+			return &HostKeyMismatchError{Host: hostname, Type: key.Type(), Fingerprint: ssh.FingerprintSHA256(key),
+				Known: knownKeys([]knownhosts.KnownKey{revoked.Revoked}), Revoked: true}
 		case errors.As(err, &keyErr) && len(keyErr.Want) > 0:
-			return mismatch(hostname, key, keyErr.Want)
+			return &HostKeyMismatchError{Host: hostname, Type: key.Type(), Fingerprint: ssh.FingerprintSHA256(key),
+				Known: knownKeys(keyErr.Want)}
 		case errors.As(err, &keyErr):
 			return h.trust(hostname, key)
 		}
@@ -85,31 +86,72 @@ func (h *HostKeys) Callback() ssh.HostKeyCallback {
 	}
 }
 
-func mismatch(hostname string, key ssh.PublicKey, want []knownhosts.KnownKey) error {
+// KnownKey is a host key on record: the known_hosts file and line it is on.
+type KnownKey struct {
+	File        string
+	Line        int
+	Type        string
+	Fingerprint string
+}
+
+func knownKeys(want []knownhosts.KnownKey) []KnownKey {
+	known := make([]KnownKey, len(want))
+	for i, w := range want {
+		known[i] = KnownKey{File: w.Filename, Line: w.Line, Type: w.Key.Type(), Fingerprint: ssh.FingerprintSHA256(w.Key)}
+	}
+	return known
+}
+
+// HostKeyMismatchError means the server offered a key other than the one on record,
+// or a revoked key. It is never a question and nothing overrides it: the user edits the file.
+type HostKeyMismatchError struct {
+	Host        string // "host:port" as dialed
+	Type        string // the key the server offered
+	Fingerprint string
+	Known       []KnownKey // what the files expect; the revoked entry when Revoked
+	Revoked     bool
+}
+
+func (e *HostKeyMismatchError) Error() string {
+	if e.Revoked {
+		return fmt.Sprintf("host key of %s is revoked (%s:%d); refusing to connect", e.Host, e.Known[0].File, e.Known[0].Line)
+	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "HOST KEY MISMATCH for %s: the server offered %s %s, which is not the key on record:",
-		hostname, key.Type(), ssh.FingerprintSHA256(key))
-	for _, w := range want {
-		fmt.Fprintf(&b, "\n  %s:%d  %s %s", w.Filename, w.Line, w.Key.Type(), ssh.FingerprintSHA256(w.Key))
+		e.Host, e.Type, e.Fingerprint)
+	for _, k := range e.Known {
+		fmt.Fprintf(&b, "\n  %s:%d  %s %s", k.File, k.Line, k.Type, k.Fingerprint)
 	}
 	b.WriteString("\nSomeone may be intercepting the connection. If the host key really changed, " +
 		"remove that line from the file and connect again.")
-	return errors.New(b.String())
+	return b.String()
 }
+
+// ErrHostKeyUnknown means a host key was not on record and was not trusted:
+// no one to ask, the user said no, or the question could not be answered.
+var ErrHostKeyUnknown = errors.New("unknown host key")
+
+// notTrusted carries its own text and matches ErrHostKeyUnknown.
+type notTrusted string
+
+func (e notTrusted) Error() string      { return string(e) }
+func (notTrusted) Is(target error) bool { return target == ErrHostKeyUnknown }
 
 func (h *HostKeys) trust(hostname string, key ssh.PublicKey) error {
 	fp := ssh.FingerprintSHA256(key)
 	if h.Prompter == nil || !h.Prompter.Interactive() {
-		return fmt.Errorf("unknown host key for %s (%s %s); connect once from a terminal to check and trust it",
-			hostname, key.Type(), fp)
+		return fmt.Errorf("%w for %s (%s %s); connect once from a terminal to check and trust it",
+			ErrHostKeyUnknown, hostname, key.Type(), fp)
 	}
-	answer, err := h.Prompter.Prompt(fmt.Sprintf("The host %s is not known yet.\n%s key fingerprint is %s.\n"+
-		`Trust this host key? Type "yes" to continue: `, knownhosts.Normalize(hostname), key.Type(), fp), false)
+	host := knownhosts.Normalize(hostname)
+	answer, err := h.Prompter.Prompt(Question{Kind: PromptHostKey, HostKey: &HostKeyInfo{Host: host, Type: key.Type(), Fingerprint: fp},
+		Message: fmt.Sprintf("The host %s is not known yet.\n%s key fingerprint is %s.\n"+
+			`Trust this host key? Type "yes" to continue: `, host, key.Type(), fp)})
 	if err != nil {
-		return fmt.Errorf("unknown host key for %s: %w", hostname, err)
+		return fmt.Errorf("%w for %s: %w", ErrHostKeyUnknown, hostname, err)
 	}
 	if string(answer) != "yes" {
-		return fmt.Errorf("host key of %s not trusted; nothing was recorded", hostname)
+		return notTrusted(fmt.Sprintf("host key of %s not trusted; nothing was recorded", hostname))
 	}
 	return h.record(hostname, key)
 }

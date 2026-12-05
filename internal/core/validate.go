@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
 	"slices"
 	"strings"
 	"unicode"
@@ -174,6 +175,7 @@ func CheckText(s string) error {
 // CheckAddress reports whether a is a hostname or IP address: letters, digits and
 // - . _ : % only. TAZsh records the address in known_hosts, where ',' '*' '?' '!'
 // '@' '[' and spaces are patterns and markers: "db,*" would trust db's key for every host.
+// A ':' is allowed only in an IPv6 address: known_hosts reads "10.0.0.9:2222" as host:port.
 func CheckAddress(a string) error {
 	if a == "" {
 		return errors.New("empty address")
@@ -182,6 +184,9 @@ func CheckAddress(a string) error {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-._:%", r)
 	}) {
 		return fmt.Errorf("address %q: only letters, digits and - . _ : %% are allowed", a)
+	}
+	if ip, err := netip.ParseAddr(a); strings.Contains(a, ":") && (err != nil || !ip.Is6()) {
+		return fmt.Errorf("address %q: ':' is only allowed in an IPv6 address; put the port in the port field", a)
 	}
 	return nil
 }

@@ -163,7 +163,7 @@ func dialHop(ctx context.Context, prev *ssh.Client, addr string, hop core.Effect
 		case timedOut:
 			return nil, fmt.Errorf("handshake: timed out after %s", opt.Timeout)
 		}
-		var ae *authError
+		var ae *AuthError
 		if errors.As(err, &ae) { // already says all there is: drop x/crypto's "handshake failed" prefix
 			return nil, ae
 		}
@@ -186,10 +186,10 @@ type pausedPrompter struct {
 	d     time.Duration
 }
 
-func (p pausedPrompter) Prompt(msg string, secret bool) ([]byte, error) {
+func (p pausedPrompter) Prompt(q Question) ([]byte, error) {
 	p.timer.Stop()
 	defer p.timer.Reset(p.d)
-	return p.Prompter.Prompt(msg, secret) //nolint:wrapcheck // the Prompter's error is passed through as is
+	return p.Prompter.Prompt(q) //nolint:wrapcheck // the Prompter's error is passed through as is
 }
 
 // keepAlive sends keepalive@openssh.com every interval; after 3 missed replies it closes the connection.

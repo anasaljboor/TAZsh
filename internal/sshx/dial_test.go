@@ -245,9 +245,9 @@ type armingPrompter struct {
 	armed *atomic.Bool
 }
 
-func (p armingPrompter) Prompt(msg string, secret bool) ([]byte, error) {
+func (p armingPrompter) Prompt(q Question) ([]byte, error) {
 	defer p.armed.Store(true)
-	return p.fakePrompter.Prompt(msg, secret)
+	return p.fakePrompter.Prompt(q)
 }
 
 func TestDialTimeout(t *testing.T) {
@@ -277,9 +277,9 @@ type slowPrompter struct {
 	delay time.Duration
 }
 
-func (p *slowPrompter) Prompt(msg string, secret bool) ([]byte, error) {
+func (p *slowPrompter) Prompt(q Question) ([]byte, error) {
 	time.Sleep(p.delay)
-	return p.fakePrompter.Prompt(msg, secret)
+	return p.fakePrompter.Prompt(q)
 }
 
 func TestCloseLeavesNoGoroutines(t *testing.T) {

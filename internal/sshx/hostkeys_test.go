@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"os"
@@ -24,6 +25,7 @@ type fakePrompter struct {
 	interactive bool
 	answers     []string
 	asked       []string
+	kinds       []PromptKind
 	told        []string // Notice messages
 }
 
@@ -31,8 +33,9 @@ func (p *fakePrompter) Notice(msg string) { p.told = append(p.told, msg) }
 
 func (p *fakePrompter) Interactive() bool { return p.interactive }
 
-func (p *fakePrompter) Prompt(msg string, _ bool) ([]byte, error) {
-	p.asked = append(p.asked, msg)
+func (p *fakePrompter) Prompt(q Question) ([]byte, error) {
+	p.asked = append(p.asked, q.Message)
+	p.kinds = append(p.kinds, q.Kind)
 	if !p.interactive {
 		return nil, ErrNotInteractive
 	}
@@ -85,6 +88,9 @@ func TestUnknownHostTrustedWithYes(t *testing.T) {
 		t.Fatalf("trust: %v", err)
 	}
 	q := p.asked[0]
+	if p.kinds[0] != PromptHostKey {
+		t.Errorf("kind = %v", p.kinds[0])
+	}
 	for _, want := range []string{"[db.example.test]:2222", "ssh-ed25519", ssh.FingerprintSHA256(key), `Type "yes"`} {
 		if !strings.Contains(q, want) {
 			t.Errorf("question lacks %q:\n%s", want, q)
@@ -112,11 +118,12 @@ func TestUnknownHostNotTrusted(t *testing.T) {
 		{"answer no", &fakePrompter{interactive: true, answers: []string{"no"}}},
 		{"answer YES", &fakePrompter{interactive: true, answers: []string{"YES"}}},
 		{"non-interactive", &fakePrompter{}},
+		{"no answer", &fakePrompter{interactive: true}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			hk := hostKeys(t, tt.p)
-			if err := hk.Callback()("db.example.test:22", remote, sshxtest.NewSigner(t).PublicKey()); err == nil {
-				t.Fatal("want error")
+			if err := hk.Callback()("db.example.test:22", remote, sshxtest.NewSigner(t).PublicKey()); !errors.Is(err, ErrHostKeyUnknown) {
+				t.Fatalf("err = %v, want ErrHostKeyUnknown", err)
 			}
 			if _, err := os.Stat(hk.OwnFile); !errors.Is(err, fs.ErrNotExist) {
 				t.Errorf("own known_hosts written: %v", err)
@@ -129,10 +136,11 @@ func TestUnknownHostNotTrusted(t *testing.T) {
 }
 
 // A hostname with known_hosts pattern characters is refused before anyone is asked:
-// recorded as a line, "db,*" would trust this key for every port-22 host.
+// recorded as a line, "db,*" would trust this key for every port-22 host, and
+// "10.0.0.9:2222" on port 22 would trust it for 10.0.0.9 port 2222.
 func TestPatternHostnameRefused(t *testing.T) {
 	key := sshxtest.NewSigner(t).PublicKey()
-	for _, h := range []string{"victim.test,*:22", "x,bank.test:22", "@cert-authority *:22", "*:22", "[a,b]:2222"} {
+	for _, h := range []string{"victim.test,*:22", "x,bank.test:22", "@cert-authority *:22", "*:22", "[a,b]:2222", "[10.0.0.9:2222]:22"} {
 		p := &fakePrompter{interactive: true, answers: []string{"yes"}}
 		hk := hostKeys(t, p)
 		if err := hk.Callback()(h, remote, key); err == nil || len(p.asked) != 0 {
@@ -191,13 +199,20 @@ func checkMismatch(t *testing.T, err error, offered ssh.PublicKey, fileLine stri
 			t.Errorf("error lacks %q:\n%v", want, err)
 		}
 	}
+	var m *HostKeyMismatchError
+	if !errors.As(err, &m) || m.Fingerprint != ssh.FingerprintSHA256(offered) || len(m.Known) != 1 ||
+		fmt.Sprintf("%s:%d", m.Known[0].File, m.Known[0].Line) != fileLine || errors.Is(err, ErrHostKeyUnknown) {
+		t.Errorf("not a HostKeyMismatchError with the file and line: %#v", m)
+	}
 }
 
 func TestRevokedRefused(t *testing.T) {
 	key := sshxtest.NewSigner(t).PublicKey()
 	hk := hostKeys(t, &fakePrompter{interactive: true, answers: []string{"yes"}},
 		"@revoked * "+strings.TrimSpace(string(ssh.MarshalAuthorizedKey(key))))
-	if err := hk.Callback()("db.example.test:22", remote, key); err == nil || !strings.Contains(err.Error(), "revoked") {
+	err := hk.Callback()("db.example.test:22", remote, key)
+	var m *HostKeyMismatchError
+	if !strings.Contains(fmt.Sprint(err), "revoked") || !errors.As(err, &m) || !m.Revoked || m.Known[0].File != hk.UserFile {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -238,18 +253,6 @@ func TestRecordKeepsLinesApart(t *testing.T) {
 	}
 	if fi, _ := os.Stat(hk.OwnFile); fi.Mode().Perm() != 0o600 {
 		t.Errorf("mode = %v", fi.Mode().Perm())
-	}
-}
-
-func TestTermPrompterNotATerminal(t *testing.T) {
-	f, err := os.CreateTemp(t.TempDir(), "stdin")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = f.Close() }()
-	p := TermPrompter{In: f, Out: &bytes.Buffer{}}
-	if _, err := p.Prompt("q? ", false); !errors.Is(err, ErrNotInteractive) || p.Interactive() {
-		t.Errorf("err = %v", err)
 	}
 }
 
