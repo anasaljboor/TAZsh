@@ -1,11 +1,11 @@
 TAZsh                                                                                                            7 hosts
-> ▾ homelab                                     dev │ homelab  dev                                                            
-    ▸ lab                                        │ group homelab                                                           
+> ▾ acme                                    PROD │ acme  PROD                                                           
+    ▸ prod                                       │ group acme                                                           
+    ▸ staging                            staging │                                                                      
+      gateway  #edge                        PROD │ env       prod                                                       
+  ▾ homelab                                  dev │ hosts     1                                                          
+    ▸ lab                                        │ groups    prod, staging                                              
       ci-runner  #ci                         dev │                                                                      
-  ▾ acme                                 PROD │ env       dev                                                        
-    ▸ prod                                       │ hosts     1                                                          
-    ▸ staging                            staging │ groups    lab                                                        
-      gateway  #edge                        PROD │                                                                      
     personal-vps                                 │                                                                      
                                                  │                                                                      
                                                  │                                                                      

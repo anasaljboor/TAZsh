@@ -20,10 +20,6 @@ func ptr[T any](v T) *T { return &v }
 
 // fixture: nested groups, top-level hosts, all three envs, tags.
 //
-//	homelab (dev)
-//	  lab
-//	    box
-//	  ci-runner  #ci
 //	acme (prod)
 //	  prod
 //	    bastion
@@ -31,6 +27,10 @@ func ptr[T any](v T) *T { return &v }
 //	  staging (staging)
 //	    web  #eu
 //	  gateway  #edge
+//	homelab (dev)
+//	  lab
+//	    box
+//	  ci-runner  #ci
 //	personal-vps
 func fixture() *core.Catalog {
 	c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
@@ -205,11 +205,11 @@ func TestFold(t *testing.T) {
 		return s
 	}
 	// Top level open, deeper closed; in each group its groups, then its hosts.
-	if got := strings.Join(ids(m), " "); got != "g_homelab g_lab h_ci g_acme g_prod g_staging h_gw h_vps" {
+	if got := strings.Join(ids(m), " "); got != "g_acme g_prod g_staging h_gw g_homelab g_lab h_ci h_vps" {
 		t.Fatalf("initial rows %s", got)
 	}
 	m = press(moveTo(t, m, "g_prod"), "right")
-	if got := strings.Join(ids(m), " "); got != "g_homelab g_lab h_ci g_acme g_prod h_bastion h_db g_staging h_gw h_vps" {
+	if got := strings.Join(ids(m), " "); got != "g_acme g_prod h_bastion h_db g_staging h_gw g_homelab g_lab h_ci h_vps" {
 		t.Fatalf("after → rows %s", got)
 	}
 	m = press(moveTo(t, m, "h_db"), "left")
@@ -237,9 +237,9 @@ func TestFold(t *testing.T) {
 func TestSearchKeys(t *testing.T) {
 	m := newModel(t, fixture(), nil, 120, 30)
 	m = moveTo(t, m, "h_vps")
-	m = press(m, "/", "mark db")
+	m = press(m, "/", "acme db")
 	if len(m.results) == 0 || m.results[0].id != "h_db" || !strings.Contains(plain(m.render()), "> "+"  acme / prod / db-1") {
-		t.Fatalf("mark db: %v\n%s", m.results, plain(m.render()))
+		t.Fatalf("acme db: %v\n%s", m.results, plain(m.render()))
 	}
 	m = press(m, "backspace", "backspace", "backspace", "backspace", "backspace", "backspace", "backspace", "#eu")
 	if got := resultIDs(m); got != "h_db h_web" {
@@ -377,8 +377,8 @@ func TestGroupDetails(t *testing.T) {
 
 // Fast typing and pastes arrive as one key with several runes.
 func TestMultiRuneKey(t *testing.T) {
-	m := update(newModel(t, fixture(), nil, 120, 30), tea.KeyPressMsg{Text: "/mark db"})
-	if !m.searching || m.query != "mark db" || len(m.results) == 0 || m.results[0].id != "h_db" {
+	m := update(newModel(t, fixture(), nil, 120, 30), tea.KeyPressMsg{Text: "/acme db"})
+	if !m.searching || m.query != "acme db" || len(m.results) == 0 || m.results[0].id != "h_db" {
 		t.Errorf("searching %v, query %q, results %v", m.searching, m.query, m.results)
 	}
 }
@@ -398,8 +398,8 @@ func TestPaste(t *testing.T) {
 	if m = update(m, tea.PasteMsg{Content: "jjq"}); m.searching || cursorID(m) != before {
 		t.Errorf("a paste in the tree acted as keys: cursor on %s", cursorID(m))
 	}
-	m = update(press(m, "/"), tea.PasteMsg{Content: "mark db"})
-	if m.query != "mark db" || len(m.results) == 0 || m.results[0].id != "h_db" {
+	m = update(press(m, "/"), tea.PasteMsg{Content: "acme db"})
+	if m.query != "acme db" || len(m.results) == 0 || m.results[0].id != "h_db" {
 		t.Errorf("paste in search: query %q, results %v", m.query, m.results)
 	}
 }

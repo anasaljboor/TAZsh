@@ -1,11 +1,11 @@
 TAZsh                                                                    7 hosts
-> ▾ homelab                                                                     dev
-    ▸ lab                                                                       
-      ci-runner  #ci                                                         dev
-  ▾ acme                                                                 PROD
+> ▾ acme                                                                    PROD
     ▸ prod                                                                      
     ▸ staging                                                            staging
       gateway  #edge                                                        PROD
+  ▾ homelab                                                                  dev
+    ▸ lab                                                                       
+      ci-runner  #ci                                                         dev
     personal-vps                                                                
                                                                                 
                                                                                 

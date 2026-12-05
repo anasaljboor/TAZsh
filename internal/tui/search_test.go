@@ -17,7 +17,7 @@ func TestSearch(t *testing.T) {
 		want  []string // a prefix of the result, or the whole of it when exact
 		exact bool
 	}{
-		{"mark db", []string{"db"}, false},
+		{"acme db", []string{"db"}, false},
 		{"#eu", []string{"db", "web"}, true},          // vps has "eu" only in its address
 		{"env:prod", []string{"bastion", "db"}, true}, // path order on a tie
 		{"env:PROD web", nil, true},
