@@ -27,6 +27,8 @@ var migrations embed.FS
 var (
 	// ErrConflict means the catalog was saved by someone else since it was loaded.
 	ErrConflict = errors.New("catalog changed since it was loaded")
+	// ErrInvalid means Save refused a catalog that does not validate; nothing was written.
+	ErrInvalid = errors.New("invalid catalog")
 	// ErrNewerSchema means the database was written by a newer TAZsh; it is left untouched.
 	ErrNewerSchema = errors.New("database was written by a newer version of TAZsh")
 )
@@ -304,7 +306,7 @@ func (s *Store) Load(ctx context.Context) (*core.Catalog, core.Defaults, Revisio
 // transaction. It fails with ErrConflict if the database is no longer at base.
 func (s *Store) Save(ctx context.Context, c *core.Catalog, d core.Defaults, base Revision) (Revision, error) {
 	if err := validate(c, d); err != nil {
-		return 0, fmt.Errorf("save %s: invalid catalog: %w", s.path, err)
+		return 0, fmt.Errorf("save %s: %w: %w", s.path, ErrInvalid, err)
 	}
 	next := base + 1
 	// ponytail: whole-catalog replace; switch to per-row writes if saves ever get slow (thousands of hosts).

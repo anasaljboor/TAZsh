@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -84,6 +85,10 @@ func TestLookup(t *testing.T) {
 				if !strings.Contains(err.Error(), m) {
 					t.Errorf("error %q does not mention %s", err, m)
 				}
+			}
+			var amb *AmbiguousError
+			if errors.As(err, &amb) && !slices.Equal(amb.Candidates, slices.Sorted(slices.Values(tt.mention))) {
+				t.Errorf("candidates %q, want %q", amb.Candidates, tt.mention)
 			}
 		})
 	}
