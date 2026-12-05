@@ -1,7 +1,7 @@
 ---
 id: 007
 title: app/ API and protobuf contract; CLI and TUI moved onto it
-status: ready
+status: done
 depends_on: [006]
 approved_dependencies:
   - google.golang.org/protobuf

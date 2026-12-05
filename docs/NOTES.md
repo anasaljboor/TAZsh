@@ -88,9 +88,8 @@ Differences no test sees, all on failure paths:
 Sessions and prompts go through `app/`; `tazsh connect` uses them, and depguard has no exemptions left.
 All CLI and TUI tests pass without edits to expected output; `make e2e` and the spec 006 manual check pass.
 
-Still open before `status: done`:
-- a human review of the host-key changes in 4a (`internal/sshx/hostkeys.go`): what is accepted, refused and
-  recorded is unchanged, only the error types and the question's shape changed.
+Host-key changes in 4a (`internal/sshx/hostkeys.go`) were accepted by the owner with the merge of PR #6.
+Spec 007 is `status: done` with part 4b.
 
 Security audit run-3 (quick, scoped to part 4, source-only; report outside the repo): 0 confirmed, 1 needs_validation.
 That one is fixed on `feat/007-sessions`: an address with one colon ("10.0.0.9:2222" on port 22) was recorded in
