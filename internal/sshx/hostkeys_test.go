@@ -136,10 +136,11 @@ func TestUnknownHostNotTrusted(t *testing.T) {
 }
 
 // A hostname with known_hosts pattern characters is refused before anyone is asked:
-// recorded as a line, "db,*" would trust this key for every port-22 host.
+// recorded as a line, "db,*" would trust this key for every port-22 host, and
+// "10.0.0.9:2222" on port 22 would trust it for 10.0.0.9 port 2222.
 func TestPatternHostnameRefused(t *testing.T) {
 	key := sshxtest.NewSigner(t).PublicKey()
-	for _, h := range []string{"victim.test,*:22", "x,bank.test:22", "@cert-authority *:22", "*:22", "[a,b]:2222"} {
+	for _, h := range []string{"victim.test,*:22", "x,bank.test:22", "@cert-authority *:22", "*:22", "[a,b]:2222", "[10.0.0.9:2222]:22"} {
 		p := &fakePrompter{interactive: true, answers: []string{"yes"}}
 		hk := hostKeys(t, p)
 		if err := hk.Callback()(h, remote, key); err == nil || len(p.asked) != 0 {

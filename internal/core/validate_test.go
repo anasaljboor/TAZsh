@@ -172,7 +172,9 @@ func TestCheckAddress(t *testing.T) {
 		}
 	}
 	// Each of these would turn into a pattern or marker in a known_hosts line.
-	for _, a := range []string{"", "db.example.com,*", "x,bank.test", "*", "db?", "!db", "@cert-authority *", "[db]:22", "a b", "a|b", "a#b", "a\tb", "h\x9b31m"} {
+	for _, a := range []string{"", "db.example.com,*", "x,bank.test", "*", "db?", "!db", "@cert-authority *", "[db]:22", "a b", "a|b", "a#b", "a\tb", "h\x9b31m",
+		// One colon is not IPv6: on port 22 known_hosts would read "10.0.0.9:2222" as host 10.0.0.9, port 2222.
+		"10.0.0.9:2222", "db.example.test:2222", "fe80:1", ":"} {
 		if err := CheckAddress(a); err == nil {
 			t.Errorf("CheckAddress(%q) = nil, want error", a)
 		}
