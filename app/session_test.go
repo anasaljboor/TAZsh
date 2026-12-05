@@ -339,3 +339,27 @@ func TestCloseEndsSessions(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// A password question is a PASSWORD prompt marked secret, so a front end never shows what is typed.
+func TestSessionPasswordPrompt(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}, Password: "pw"}, true)
+	var asked []*pb.PromptAsk
+	st.a.Subscribe(func(e *pb.Event) {
+		if q := e.GetPromptAsk(); q != nil {
+			asked = append(asked, q)
+			if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{Answer: []byte("pw")}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.until(t, isClosed); e.GetSessionClosed().GetReason() != pb.CloseReason_CLOSE_REASON_EXITED {
+		t.Errorf("closed: %v", e)
+	}
+	if len(asked) != 1 || asked[0].GetKind() != pb.PromptKind_PROMPT_KIND_PASSWORD || !asked[0].GetSecret() ||
+		asked[0].GetMessage() != "Password for deploy@db-1: " {
+		t.Errorf("asked %v", asked)
+	}
+}

@@ -40,7 +40,8 @@ type session struct {
 }
 
 // Subscribe calls fn with every event until stop is called. Events of one session come in order,
-// on that session's goroutine: fn must not block for long, and may call the App (Respond, input).
+// on that session's goroutine: fn must not block for long. It may call Respond and the session
+// methods, but never App.Close: Close waits for the session whose goroutine is running fn.
 func (a *App) Subscribe(fn func(*pb.Event)) (stop func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
