@@ -53,6 +53,11 @@ func TestCallMatchesTyped(t *testing.T) {
 		"identity.edit":   &pb.EditIdentityRequest{IdentityRef: "deploy", Patch: &pb.IdentityPatch{Username: ptr("root")}},
 		"identity.remove": &pb.RemoveIdentityRequest{IdentityRef: "deploy"},
 		"session.plan":    &pb.SessionPlanRequest{HostRef: "acme/prod/db-1", Interactive: true},
+		// No SSH server here: open fails the same both ways (session_test.go runs real sessions).
+		"session.open":   &pb.SessionOpenRequest{HostRef: "nope"},
+		"session.input":  &pb.SessionInputRequest{SessionId: "s1"},
+		"session.resize": &pb.SessionResizeRequest{SessionId: "s1"},
+		"session.close":  &pb.SessionCloseRequest{SessionId: "s1"},
 	}
 	if got, want := slices.Sorted(maps.Keys(reqs)), slices.Sorted(maps.Keys(methods)); !slices.Equal(got, want) {
 		t.Fatalf("test covers %q,\nregistry has %q", got, want)
@@ -162,11 +167,12 @@ func TestErrorCodes(t *testing.T) {
 		}
 		seen[got.GetCode()] = true
 	}
-	// ponytail: spec 007 part 4 (sessions) produces these; drop them from this list there.
-	later := []pb.ErrorCode{pb.ErrorCode_ERROR_CODE_AUTH_FAILED, pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH,
+	// These need an SSH server: session_test.go produces each one, through Call
+	// (TestSessionAuthFailed, TestSessionHostKeyMismatch, TestSessionUnknownHostKey, TestSessionConnectionLost).
+	inSessionTests := []pb.ErrorCode{pb.ErrorCode_ERROR_CODE_AUTH_FAILED, pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH,
 		pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN, pb.ErrorCode_ERROR_CODE_CONNECTION_LOST}
 	for v := range pb.ErrorCode_name {
-		if c := pb.ErrorCode(v); c != pb.ErrorCode_ERROR_CODE_UNSPECIFIED && !seen[c] && !slices.Contains(later, c) {
+		if c := pb.ErrorCode(v); c != pb.ErrorCode_ERROR_CODE_UNSPECIFIED && !seen[c] && !slices.Contains(inSessionTests, c) {
 			t.Errorf("no test produces %v", c)
 		}
 	}

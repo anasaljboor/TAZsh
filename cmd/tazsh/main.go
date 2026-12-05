@@ -63,7 +63,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		args = []string{"ui"}
 	}
-	a, err := app.New(app.Options{Paths: app.OSPaths{}, DefaultUser: osUser(), AgentSocket: os.Getenv("SSH_AUTH_SOCK")})
+	in, _ := stdin.(*os.File)
+	a, err := app.New(app.Options{Paths: app.OSPaths{}, DefaultUser: osUser(), AgentSocket: os.Getenv("SSH_AUTH_SOCK"),
+		Prompter: termPrompter{in: in, out: stderr}})
 	if err != nil {
 		fmt.Fprintln(stderr, "tazsh:", err)
 		return 1
@@ -82,7 +84,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			err = cmdUI(a, stdin, stdout, stderr)
 		}
 	case "connect":
-		err = cmdConnect(args[1:], stdin, stdout, stderr)
+		err = cmdConnect(a, args[1:], stdin, stdout, stderr)
 	case "ls":
 		if len(args) > 1 {
 			err = errUsage

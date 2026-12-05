@@ -7,18 +7,15 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 
 	"golang.org/x/term"
 
-	"github.com/anasaljboor/tazsh/internal/core"
-	"github.com/anasaljboor/tazsh/internal/sshx"
-	"github.com/anasaljboor/tazsh/internal/store"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 // exitStatus makes run exit with code, printing err first if there is one.
@@ -34,7 +31,7 @@ func (e *exitStatus) Error() string {
 	return e.err.Error()
 }
 
-func cmdConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+func cmdConnect(a *app.App, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	var remote []string
 	if i := slices.Index(args, "--"); i >= 0 {
 		args, remote = args[:i], args[i+1:]
@@ -49,80 +46,96 @@ func cmdConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 	if len(pos) != 1 || (*pty && len(remote) == 0) {
 		return errUsage
 	}
-	c, d, err := view()
+	in, _ := stdin.(*os.File)
+	local := isTerminal(in)
+	if *dryRun {
+		plan, err := a.PlanSession(context.Background(), &pb.SessionPlanRequest{HostRef: pos[0], Interactive: local})
+		if err != nil {
+			return err
+		}
+		printPlan(stdout, plan)
+		return nil
+	}
+	r, err := a.ResolveHost(context.Background(), &pb.ResolveHostRequest{HostRef: pos[0]})
 	if err != nil {
 		return err
 	}
-	id, err := core.LookupHost(c, pos[0])
-	if err != nil {
-		return err //nolint:wrapcheck // already names the host
-	}
-	cfg, err := core.Resolve(c, id, d)
-	if err != nil {
-		return err //nolint:wrapcheck // already names the host
-	}
-	name := func(hostID string) string { return core.HostPath(c, hostID) }
+	fmt.Fprintln(stderr, connectLine(r.GetConfig(), colour(stderr)))
 
-	in, _ := stdin.(*os.File)
-	prompter := termPrompter{in: in, out: stderr}
-	agentSock := os.Getenv("SSH_AUTH_SOCK")
-	if *dryRun {
-		printPlan(stdout, cfg, name, agentSock, prompter.Interactive())
-		return nil
-	}
-	fmt.Fprintln(stderr, connectLine(cfg, name, colour(stderr)))
+	// Output is written as it arrives, on the session's goroutine, so it keeps its order.
+	ended := make(chan *pb.SessionClosed, 1)
+	defer a.Subscribe(func(e *pb.Event) {
+		if d := e.GetSessionData(); d != nil {
+			w := stdout
+			if d.GetStderr() {
+				w = stderr
+			}
+			_, _ = w.Write(d.GetData())
+		}
+		if c := e.GetSessionClosed(); c != nil {
+			ended <- c
+		}
+	})()
 
-	dbPath, err := store.DefaultPath()
-	if err != nil {
-		return fmt.Errorf("find known_hosts: %w", err)
-	}
-	userKnown := ""
-	if h, err := os.UserHomeDir(); err == nil {
-		userKnown = filepath.Join(h, ".ssh", "known_hosts") // read only: TAZsh never writes to ~/.ssh
+	// Like OpenSSH, a shell gets a remote terminal only when the local side is one:
+	// piped input to a shell is then not echoed back with \r\n line endings.
+	command := remoteCommand(remote)
+	req := &pb.SessionOpenRequest{HostRef: r.GetConfig().GetHostId(), Command: command, Pty: *pty || (command == "" && local),
+		Term: os.Getenv("TERM"), Interactive: local}
+	if req.Pty && local {
+		req.Size = terminalSize(in)
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	cl, err := sshx.Dial(ctx, cfg, sshx.Options{
-		HostKeys:    &sshx.HostKeys{UserFile: userKnown, OwnFile: filepath.Join(filepath.Dir(dbPath), "known_hosts"), Prompter: prompter},
-		Prompter:    prompter,
-		AgentSocket: agentSock,
-		Name:        name,
-	})
+	open, err := a.OpenSession(ctx, req)
 	if err != nil {
 		if s := interrupted(ctx); s != nil {
 			return s
 		}
-		return fmt.Errorf("connect %s: %w", name(id), err)
+		return err
 	}
-	defer func() { _ = cl.Close() }()
-	// Like OpenSSH, a shell gets a remote terminal only when the local side is one:
-	// piped input to a shell is then not echoed back with \r\n line endings.
-	command, local := remoteCommand(remote), isTerminal(in)
-	sio := sshx.IO{Stdin: stdin, Stdout: stdout, Stderr: stderr, TermType: os.Getenv("TERM")}
-	usePTY := *pty || (command == "" && local)
-	if usePTY && local {
-		sio.Size = terminalSize(in)
+	id := open.GetSessionId()
+	if req.Pty && local {
 		restore, err := rawMode(in)
 		if err != nil {
 			return err
 		}
 		defer restore() // also runs while a panic unwinds this goroutine
-		var stopResize func()
-		sio.Resize, stopResize = watchResize(in, restore)
-		defer stopResize()
+		defer watchResize(in, restore, func(z *pb.TerminalSize) {
+			_, _ = a.ResizeSession(context.Background(), &pb.SessionResizeRequest{SessionId: id, Size: z})
+		})()
 	}
-	// shortcut: the stdin copy stays blocked on a terminal read after the session ends (and eats one keystroke);
+	// shortcut: this read stays blocked on a terminal after the session ends (and eats one keystroke);
 	// fine for `tazsh connect`, which exits next.
-	code, err := cl.Run(ctx, command, usePTY, sio)
-	switch {
-	case code == 0 && err == nil:
-		return nil
-	case interrupted(ctx) != nil:
+	go func() {
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := stdin.Read(buf)
+			eof := err != nil
+			if _, ierr := a.SessionInput(context.Background(), &pb.SessionInputRequest{SessionId: id, Data: buf[:n], Eof: eof}); ierr != nil || eof {
+				return
+			}
+		}
+	}()
+
+	select {
+	case <-ctx.Done():
 		return interrupted(ctx)
-	case errors.Is(err, sshx.ErrConnectionLost):
-		err = fmt.Errorf("connection to %s lost", name(id))
+	case c := <-ended:
+		return sessionEnd(c)
 	}
-	return &exitStatus{code: code, err: err}
+}
+
+// sessionEnd turns how a session ended into connect's exit status (spec 005b).
+func sessionEnd(c *pb.SessionClosed) error {
+	if c.GetExitCode() == 0 && c.GetError() == nil {
+		return nil
+	}
+	var err error
+	if c.GetError() != nil {
+		err = errors.New(c.GetError().GetMessage())
+	}
+	return &exitStatus{code: int(c.GetExitCode()), err: err}
 }
 
 // signalCause is the signal that cancelled the connect context.
@@ -180,20 +193,20 @@ func shellQuote(s string) string {
 }
 
 // connectLine is "connecting to acme / prod / db-1 (PROD) via acme / bastion".
-func connectLine(cfg core.EffectiveConfig, name func(string) string, colour bool) string {
-	line := "connecting to " + name(cfg.HostID)
-	switch {
-	case cfg.Env == "prod" && colour:
+func connectLine(cfg *pb.EffectiveConfig, colour bool) string {
+	line := "connecting to " + cfg.GetPath()
+	switch env := cfg.GetEnv(); {
+	case env == pb.Env_ENV_PROD && colour:
 		line += " (\x1b[31mPROD\x1b[0m)"
-	case cfg.Env == "prod":
+	case env == pb.Env_ENV_PROD:
 		line += " (PROD)"
-	case cfg.Env != "":
-		line += " (" + string(cfg.Env) + ")"
+	case env != pb.Env_ENV_UNSPECIFIED:
+		line += " (" + envName(env) + ")"
 	}
-	if len(cfg.JumpChain) > 0 {
+	if len(cfg.GetJumpChain()) > 0 {
 		var via []string
-		for _, j := range cfg.JumpChain {
-			via = append(via, name(j.HostID))
+		for _, j := range cfg.GetJumpChain() {
+			via = append(via, j.GetPath())
 		}
 		line += " via " + strings.Join(via, " > ")
 	}
@@ -207,58 +220,40 @@ func colour(w io.Writer) bool {
 }
 
 // printPlan shows the chain and the auth each hop would try, touching no network and no key file.
-func printPlan(w io.Writer, cfg core.EffectiveConfig, name func(string) string, agentSock string, interactive bool) {
-	hops := append(slices.Clone(cfg.JumpChain), cfg)
+func printPlan(w io.Writer, plan *pb.SessionPlan) {
 	chain := []string{"you"}
-	for _, h := range hops {
-		chain = append(chain, fmt.Sprintf("%s (%s@%s:%s)", name(h.HostID), h.User, h.Address, strconv.Itoa(h.Port)))
+	for _, h := range plan.GetHops() {
+		c := h.GetConfig()
+		chain = append(chain, fmt.Sprintf("%s (%s@%s:%d)", c.GetPath(), c.GetUser(), c.GetAddress(), c.GetPort()))
 	}
 	fmt.Fprintln(w, strings.Join(chain, " → "))
-	for _, h := range hops {
+	for _, h := range plan.GetHops() {
 		var auth []string
-		if agentSock != "" {
-			auth = append(auth, "ssh-agent")
-		}
-		if h.Identity != nil {
-			auth = append(auth, fmt.Sprintf("key %s (identity %s)", h.Identity.KeyRef, h.Identity.Name))
-		}
-		if interactive {
-			auth = append(auth, "keyboard-interactive", "password")
+		for _, step := range h.GetAuth() {
+			switch step.GetKind() {
+			case pb.AuthKind_AUTH_KIND_AGENT:
+				auth = append(auth, "ssh-agent")
+			case pb.AuthKind_AUTH_KIND_KEY:
+				auth = append(auth, fmt.Sprintf("key %s (identity %s)", step.GetIdentity().GetKeyRef(), step.GetIdentity().GetName()))
+			case pb.AuthKind_AUTH_KIND_KEYBOARD_INTERACTIVE:
+				auth = append(auth, "keyboard-interactive")
+			case pb.AuthKind_AUTH_KIND_PASSWORD:
+				auth = append(auth, "password")
+			}
 		}
 		if len(auth) == 0 {
 			auth = []string{"nothing: no agent, no identity, no terminal to ask for a password"}
 		}
-		fmt.Fprintf(w, "  %s: %s\n", name(h.HostID), strings.Join(auth, ", then "))
+		fmt.Fprintf(w, "  %s: %s\n", h.GetConfig().GetPath(), strings.Join(auth, ", then "))
 	}
 }
 
-// view reads the catalog for connect; no database yet means an empty catalog.
-// ponytail: connect still reads the store and core itself; spec 007 part 4 moves it onto the app's session API.
-func view() (*core.Catalog, core.Defaults, error) {
-	path, err := store.DefaultPath()
-	if err != nil {
-		return nil, core.Defaults{}, fmt.Errorf("find database: %w", err)
+// envName is how an env reads in connect's line: "dev", "staging".
+func envName(e pb.Env) string {
+	for name, v := range envs {
+		if v == e {
+			return name
+		}
 	}
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
-		return c, defaults(core.Defaults{}), nil
-	}
-	s, err := store.Open(path)
-	if err != nil {
-		return nil, core.Defaults{}, fmt.Errorf("open database: %w", err)
-	}
-	defer func() { _ = s.Close() }()
-	c, d, _, err := s.Load(context.Background())
-	if err != nil {
-		return nil, core.Defaults{}, fmt.Errorf("read database: %w", err)
-	}
-	return c, defaults(d), nil
-}
-
-// defaults fills in the current OS user and port 22 unless defaults were stored.
-func defaults(d core.Defaults) core.Defaults {
-	if d != (core.Defaults{}) {
-		return d
-	}
-	return core.Defaults{User: osUser(), Port: 22}
+	return e.String()
 }

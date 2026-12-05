@@ -82,3 +82,20 @@ Differences no test sees, all on failure paths:
 - `ls` on a database that exists but was never saved to prints the "no hosts yet" hint instead of nothing.
 - `import` refuses files over 16 MiB (the file now crosses the API as bytes).
 - `importError` in the CLI tells database errors from import errors by their "... database:" prefix; a field on app.Error would be cleaner if it grows.
+
+### 2026-12-05 — spec 007 part 4 on `feat/007-sessions` (4a) and `feat/007-connect` (4b)
+
+Sessions and prompts go through `app/`; `tazsh connect` uses them, and depguard has no exemptions left.
+All CLI and TUI tests pass without edits to expected output; `make e2e` and the spec 006 manual check pass.
+
+Still open before `status: done`:
+- the security-audit skill on the session part (spec 007 "Done when"); not run yet, it is a heavy multi-agent audit;
+- a human review of the host-key changes in 4a (`internal/sshx/hostkeys.go`): what is accepted, refused and
+  recorded is unchanged, only the error types and the question's shape changed.
+
+Choices made inside the spec:
+- `session.open` returns once connected: prompts on the way are events (or the in-process Prompter), and a
+  failed connect is its error (HOST_KEY_MISMATCH, HOST_KEY_UNKNOWN, AUTH_FAILED, UNAVAILABLE).
+- `session.input` gained `eof` (piped input must reach the remote as end of file).
+- Key-file errors (missing file, wrong passphrase) are UNAVAILABLE, not AUTH_FAILED: typing them would change
+  their text. Marked `shortcut:` in app/session.go.

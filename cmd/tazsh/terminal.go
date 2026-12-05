@@ -5,18 +5,20 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"sync"
 
 	"golang.org/x/term"
 
-	"github.com/anasaljboor/tazsh/internal/sshx"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 // errNotInteractive means there is no terminal to ask on.
-var errNotInteractive = sshx.ErrNotInteractive
+var errNotInteractive = errors.New("not interactive: no terminal to ask on")
 
 // termPrompter asks on a terminal: the question goes to out, the answer comes from in.
+// It is the app's Prompter for the CLI.
 type termPrompter struct {
 	in  *os.File
 	out io.Writer
@@ -35,12 +37,12 @@ func (p termPrompter) Notice(msg string) {
 }
 
 // Prompt prints the question and reads one line; a secret line is read without echo.
-func (p termPrompter) Prompt(q sshx.Question) ([]byte, error) {
+func (p termPrompter) Prompt(q *pb.PromptAsk) ([]byte, error) {
 	if !p.Interactive() {
 		return nil, errNotInteractive
 	}
-	fmt.Fprint(p.out, q.Message)
-	if q.Secret {
+	fmt.Fprint(p.out, q.GetMessage())
+	if q.GetSecret() {
 		b, err := term.ReadPassword(int(p.in.Fd())) //nolint:gosec // a file descriptor fits in an int
 		fmt.Fprintln(p.out)
 		if err != nil {
@@ -74,13 +76,13 @@ func isTerminal(f *os.File) bool {
 	return f != nil && term.IsTerminal(int(f.Fd())) //nolint:gosec // a file descriptor fits in an int
 }
 
-// terminalSize is f's size, or zero when it has none.
-func terminalSize(f *os.File) sshx.Size {
+// terminalSize is f's size, or nil when it has none.
+func terminalSize(f *os.File) *pb.TerminalSize {
 	w, h, err := term.GetSize(int(f.Fd())) //nolint:gosec // a file descriptor fits in an int
-	if err != nil {
-		return sshx.Size{}
+	if err != nil || w < 0 || h < 0 || w > math.MaxInt32 || h > math.MaxInt32 {
+		return nil
 	}
-	return sshx.Size{Cols: w, Rows: h}
+	return &pb.TerminalSize{Cols: int32(w), Rows: int32(h)}
 }
 
 // rawMode puts the terminal in raw mode and returns a restore that is safe to call more than once.
