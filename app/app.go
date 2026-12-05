@@ -38,15 +38,22 @@ type Options struct {
 	Paths       Paths  // required
 	DefaultUser string // login name when nothing sets one and no defaults are stored
 	AgentSocket string // the ssh-agent socket; "" = no agent
-	// ponytail: no Clock or Prompter yet; sessions (spec 007 part 4) add the Prompter, a Clock when something needs time.
+	// Prompter asks in-process; nil: questions are PromptAsk events, answered with Respond.
+	Prompter Prompter
+	// shortcut: no Clock yet; add one when something needs testable time.
 }
 
 // App is the TAZsh core behind one API. Its methods are safe for concurrent use.
 type App struct {
-	opt    Options
-	mu     sync.Mutex // guards st and closed
-	st     *store.Store
-	closed bool
+	opt       Options
+	mu        sync.Mutex // guards everything below
+	st        *store.Store
+	closed    bool
+	next      int // the last ID handed out to a session, prompt or listener
+	sessions  map[string]*session
+	prompts   map[string]chan *pb.PromptAnswer
+	listeners map[int]func(*pb.Event)
+	wg        sync.WaitGroup // session goroutines
 }
 
 // New returns an App. It opens nothing yet: the database is opened on first use,
@@ -55,14 +62,23 @@ func New(opt Options) (*App, error) {
 	if opt.Paths == nil {
 		return nil, invalid("paths", "app: Options.Paths is required")
 	}
-	return &App{opt: opt}, nil
+	return &App{opt: opt, sessions: map[string]*session{}, prompts: map[string]chan *pb.PromptAnswer{},
+		listeners: map[int]func(*pb.Event){}}, nil
 }
 
-// Close closes the database. Calls after Close fail with UNAVAILABLE.
+// Close ends every session (each sends its SessionClosed), waits for them, and closes
+// the database. Calls after Close fail with UNAVAILABLE.
 func (a *App) Close() error {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	a.closed = true
+	for _, s := range a.sessions {
+		s.closing = true
+		s.cancel()
+	}
+	a.mu.Unlock()
+	a.wg.Wait()
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.st == nil {
 		return nil
 	}

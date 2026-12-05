@@ -41,7 +41,9 @@ message TerminalSize {
   int32 rows = 2;
 }
 
-// session.open: connect and start a shell or command. Output and the end arrive as events.
+// session.open: connect and start a shell or command. It returns once connected, asking
+// any questions on the way (PromptAsk events, or the in-process Prompter); a failure to
+// connect is its error. Output and the end arrive as events.
 message SessionOpenRequest {
   string host_ref = 1;
   string command = 2; // "": a login shell
@@ -59,7 +61,10 @@ message SessionOpenResponse {
 message SessionInputRequest {
   string session_id = 1;
   bytes data = 2;
+  bool eof = 3; // after data, the input ends: the remote's stdin is closed (piped input)
 }
+
+message SessionInputResponse {}
 
 // session.resize
 message SessionResizeRequest {
@@ -67,10 +72,14 @@ message SessionResizeRequest {
   TerminalSize size = 2;
 }
 
-// session.close
+message SessionResizeResponse {}
+
+// session.close: the session ends; SessionClosed (CLOSE_REASON_CLOSED) follows as an event.
 message SessionCloseRequest {
   string session_id = 1;
 }
+
+message SessionCloseResponse {}
 
 // SessionData is output, in order, batched.
 message SessionData {
@@ -85,7 +94,7 @@ enum CloseReason {
   CLOSE_REASON_SIGNALED = 2; // the remote command was killed by signal: exit_code 255
   CLOSE_REASON_CONNECTION_LOST = 3; // exit_code 255
   CLOSE_REASON_CLOSED = 4; // session.close or App.Close
-  CLOSE_REASON_FAILED = 5; // could not connect or start: see error
+  CLOSE_REASON_FAILED = 5; // connected, but the shell or command could not start: see error
 }
 
 message SessionClosed {

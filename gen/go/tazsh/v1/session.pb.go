@@ -84,7 +84,7 @@ const (
 	CloseReason_CLOSE_REASON_SIGNALED        CloseReason = 2 // the remote command was killed by signal: exit_code 255
 	CloseReason_CLOSE_REASON_CONNECTION_LOST CloseReason = 3 // exit_code 255
 	CloseReason_CLOSE_REASON_CLOSED          CloseReason = 4 // session.close or App.Close
-	CloseReason_CLOSE_REASON_FAILED          CloseReason = 5 // could not connect or start: see error
+	CloseReason_CLOSE_REASON_FAILED          CloseReason = 5 // connected, but the shell or command could not start: see error
 )
 
 // Enum value maps for CloseReason.
@@ -443,7 +443,9 @@ func (x *TerminalSize) GetRows() int32 {
 	return 0
 }
 
-// session.open: connect and start a shell or command. Output and the end arrive as events.
+// session.open: connect and start a shell or command. It returns once connected, asking
+// any questions on the way (PromptAsk events, or the in-process Prompter); a failure to
+// connect is its error. Output and the end arrive as events.
 type SessionOpenRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	HostRef       string                 `protobuf:"bytes,1,opt,name=host_ref,json=hostRef,proto3" json:"host_ref,omitempty"`
@@ -577,6 +579,7 @@ type SessionInputRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	Eof           bool                   `protobuf:"varint,3,opt,name=eof,proto3" json:"eof,omitempty"` // after data, the input ends: the remote's stdin is closed (piped input)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -625,6 +628,49 @@ func (x *SessionInputRequest) GetData() []byte {
 	return nil
 }
 
+func (x *SessionInputRequest) GetEof() bool {
+	if x != nil {
+		return x.Eof
+	}
+	return false
+}
+
+type SessionInputResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionInputResponse) Reset() {
+	*x = SessionInputResponse{}
+	mi := &file_tazsh_v1_session_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionInputResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionInputResponse) ProtoMessage() {}
+
+func (x *SessionInputResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tazsh_v1_session_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionInputResponse.ProtoReflect.Descriptor instead.
+func (*SessionInputResponse) Descriptor() ([]byte, []int) {
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{8}
+}
+
 // session.resize
 type SessionResizeRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -636,7 +682,7 @@ type SessionResizeRequest struct {
 
 func (x *SessionResizeRequest) Reset() {
 	*x = SessionResizeRequest{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[8]
+	mi := &file_tazsh_v1_session_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -648,7 +694,7 @@ func (x *SessionResizeRequest) String() string {
 func (*SessionResizeRequest) ProtoMessage() {}
 
 func (x *SessionResizeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[8]
+	mi := &file_tazsh_v1_session_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -661,7 +707,7 @@ func (x *SessionResizeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionResizeRequest.ProtoReflect.Descriptor instead.
 func (*SessionResizeRequest) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{8}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *SessionResizeRequest) GetSessionId() string {
@@ -678,7 +724,43 @@ func (x *SessionResizeRequest) GetSize() *TerminalSize {
 	return nil
 }
 
-// session.close
+type SessionResizeResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionResizeResponse) Reset() {
+	*x = SessionResizeResponse{}
+	mi := &file_tazsh_v1_session_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionResizeResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionResizeResponse) ProtoMessage() {}
+
+func (x *SessionResizeResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tazsh_v1_session_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionResizeResponse.ProtoReflect.Descriptor instead.
+func (*SessionResizeResponse) Descriptor() ([]byte, []int) {
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{10}
+}
+
+// session.close: the session ends; SessionClosed (CLOSE_REASON_CLOSED) follows as an event.
 type SessionCloseRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
@@ -688,7 +770,7 @@ type SessionCloseRequest struct {
 
 func (x *SessionCloseRequest) Reset() {
 	*x = SessionCloseRequest{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[9]
+	mi := &file_tazsh_v1_session_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -700,7 +782,7 @@ func (x *SessionCloseRequest) String() string {
 func (*SessionCloseRequest) ProtoMessage() {}
 
 func (x *SessionCloseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[9]
+	mi := &file_tazsh_v1_session_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -713,7 +795,7 @@ func (x *SessionCloseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionCloseRequest.ProtoReflect.Descriptor instead.
 func (*SessionCloseRequest) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{9}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SessionCloseRequest) GetSessionId() string {
@@ -721,6 +803,42 @@ func (x *SessionCloseRequest) GetSessionId() string {
 		return x.SessionId
 	}
 	return ""
+}
+
+type SessionCloseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionCloseResponse) Reset() {
+	*x = SessionCloseResponse{}
+	mi := &file_tazsh_v1_session_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionCloseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionCloseResponse) ProtoMessage() {}
+
+func (x *SessionCloseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_tazsh_v1_session_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionCloseResponse.ProtoReflect.Descriptor instead.
+func (*SessionCloseResponse) Descriptor() ([]byte, []int) {
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{12}
 }
 
 // SessionData is output, in order, batched.
@@ -735,7 +853,7 @@ type SessionData struct {
 
 func (x *SessionData) Reset() {
 	*x = SessionData{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[10]
+	mi := &file_tazsh_v1_session_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -747,7 +865,7 @@ func (x *SessionData) String() string {
 func (*SessionData) ProtoMessage() {}
 
 func (x *SessionData) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[10]
+	mi := &file_tazsh_v1_session_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -760,7 +878,7 @@ func (x *SessionData) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionData.ProtoReflect.Descriptor instead.
 func (*SessionData) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{10}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SessionData) GetSessionId() string {
@@ -797,7 +915,7 @@ type SessionClosed struct {
 
 func (x *SessionClosed) Reset() {
 	*x = SessionClosed{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[11]
+	mi := &file_tazsh_v1_session_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -809,7 +927,7 @@ func (x *SessionClosed) String() string {
 func (*SessionClosed) ProtoMessage() {}
 
 func (x *SessionClosed) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[11]
+	mi := &file_tazsh_v1_session_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -822,7 +940,7 @@ func (x *SessionClosed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SessionClosed.ProtoReflect.Descriptor instead.
 func (*SessionClosed) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{11}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *SessionClosed) GetSessionId() string {
@@ -871,7 +989,7 @@ type HostKey struct {
 
 func (x *HostKey) Reset() {
 	*x = HostKey{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[12]
+	mi := &file_tazsh_v1_session_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -883,7 +1001,7 @@ func (x *HostKey) String() string {
 func (*HostKey) ProtoMessage() {}
 
 func (x *HostKey) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[12]
+	mi := &file_tazsh_v1_session_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -896,7 +1014,7 @@ func (x *HostKey) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HostKey.ProtoReflect.Descriptor instead.
 func (*HostKey) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{12}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *HostKey) GetHost() string {
@@ -935,7 +1053,7 @@ type PromptAsk struct {
 
 func (x *PromptAsk) Reset() {
 	*x = PromptAsk{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[13]
+	mi := &file_tazsh_v1_session_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -947,7 +1065,7 @@ func (x *PromptAsk) String() string {
 func (*PromptAsk) ProtoMessage() {}
 
 func (x *PromptAsk) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[13]
+	mi := &file_tazsh_v1_session_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -960,7 +1078,7 @@ func (x *PromptAsk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptAsk.ProtoReflect.Descriptor instead.
 func (*PromptAsk) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{13}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PromptAsk) GetPromptId() string {
@@ -1018,7 +1136,7 @@ type PromptAnswer struct {
 
 func (x *PromptAnswer) Reset() {
 	*x = PromptAnswer{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[14]
+	mi := &file_tazsh_v1_session_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1030,7 +1148,7 @@ func (x *PromptAnswer) String() string {
 func (*PromptAnswer) ProtoMessage() {}
 
 func (x *PromptAnswer) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[14]
+	mi := &file_tazsh_v1_session_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1043,7 +1161,7 @@ func (x *PromptAnswer) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromptAnswer.ProtoReflect.Descriptor instead.
 func (*PromptAnswer) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{14}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *PromptAnswer) GetAnswer() []byte {
@@ -1071,7 +1189,7 @@ type Notice struct {
 
 func (x *Notice) Reset() {
 	*x = Notice{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[15]
+	mi := &file_tazsh_v1_session_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1083,7 +1201,7 @@ func (x *Notice) String() string {
 func (*Notice) ProtoMessage() {}
 
 func (x *Notice) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[15]
+	mi := &file_tazsh_v1_session_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1096,7 +1214,7 @@ func (x *Notice) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Notice.ProtoReflect.Descriptor instead.
 func (*Notice) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{15}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *Notice) GetSessionId() string {
@@ -1129,7 +1247,7 @@ type Event struct {
 
 func (x *Event) Reset() {
 	*x = Event{}
-	mi := &file_tazsh_v1_session_proto_msgTypes[16]
+	mi := &file_tazsh_v1_session_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1141,7 +1259,7 @@ func (x *Event) String() string {
 func (*Event) ProtoMessage() {}
 
 func (x *Event) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_session_proto_msgTypes[16]
+	mi := &file_tazsh_v1_session_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1154,7 +1272,7 @@ func (x *Event) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Event.ProtoReflect.Descriptor instead.
 func (*Event) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{16}
+	return file_tazsh_v1_session_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Event) GetEvent() isEvent_Event {
@@ -1256,18 +1374,22 @@ const file_tazsh_v1_session_proto_rawDesc = "" +
 	"\vinteractive\x18\x06 \x01(\bR\vinteractive\"4\n" +
 	"\x13SessionOpenResponse\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x01 \x01(\tR\tsessionId\"H\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\"Z\n" +
 	"\x13SessionInputRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
-	"\x04data\x18\x02 \x01(\fR\x04data\"a\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\x12\x10\n" +
+	"\x03eof\x18\x03 \x01(\bR\x03eof\"\x16\n" +
+	"\x14SessionInputResponse\"a\n" +
 	"\x14SessionResizeRequest\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12*\n" +
-	"\x04size\x18\x02 \x01(\v2\x16.tazsh.v1.TerminalSizeR\x04size\"4\n" +
+	"\x04size\x18\x02 \x01(\v2\x16.tazsh.v1.TerminalSizeR\x04size\"\x17\n" +
+	"\x15SessionResizeResponse\"4\n" +
 	"\x13SessionCloseRequest\x12\x1d\n" +
 	"\n" +
-	"session_id\x18\x01 \x01(\tR\tsessionId\"X\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\"\x16\n" +
+	"\x14SessionCloseResponse\"X\n" +
 	"\vSessionData\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
@@ -1340,48 +1462,51 @@ func file_tazsh_v1_session_proto_rawDescGZIP() []byte {
 }
 
 var file_tazsh_v1_session_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
-var file_tazsh_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_tazsh_v1_session_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_tazsh_v1_session_proto_goTypes = []any{
-	(AuthKind)(0),                // 0: tazsh.v1.AuthKind
-	(CloseReason)(0),             // 1: tazsh.v1.CloseReason
-	(PromptKind)(0),              // 2: tazsh.v1.PromptKind
-	(*SessionPlanRequest)(nil),   // 3: tazsh.v1.SessionPlanRequest
-	(*AuthStep)(nil),             // 4: tazsh.v1.AuthStep
-	(*Hop)(nil),                  // 5: tazsh.v1.Hop
-	(*SessionPlan)(nil),          // 6: tazsh.v1.SessionPlan
-	(*TerminalSize)(nil),         // 7: tazsh.v1.TerminalSize
-	(*SessionOpenRequest)(nil),   // 8: tazsh.v1.SessionOpenRequest
-	(*SessionOpenResponse)(nil),  // 9: tazsh.v1.SessionOpenResponse
-	(*SessionInputRequest)(nil),  // 10: tazsh.v1.SessionInputRequest
-	(*SessionResizeRequest)(nil), // 11: tazsh.v1.SessionResizeRequest
-	(*SessionCloseRequest)(nil),  // 12: tazsh.v1.SessionCloseRequest
-	(*SessionData)(nil),          // 13: tazsh.v1.SessionData
-	(*SessionClosed)(nil),        // 14: tazsh.v1.SessionClosed
-	(*HostKey)(nil),              // 15: tazsh.v1.HostKey
-	(*PromptAsk)(nil),            // 16: tazsh.v1.PromptAsk
-	(*PromptAnswer)(nil),         // 17: tazsh.v1.PromptAnswer
-	(*Notice)(nil),               // 18: tazsh.v1.Notice
-	(*Event)(nil),                // 19: tazsh.v1.Event
-	(*Identity)(nil),             // 20: tazsh.v1.Identity
-	(*EffectiveConfig)(nil),      // 21: tazsh.v1.EffectiveConfig
-	(*Error)(nil),                // 22: tazsh.v1.Error
+	(AuthKind)(0),                 // 0: tazsh.v1.AuthKind
+	(CloseReason)(0),              // 1: tazsh.v1.CloseReason
+	(PromptKind)(0),               // 2: tazsh.v1.PromptKind
+	(*SessionPlanRequest)(nil),    // 3: tazsh.v1.SessionPlanRequest
+	(*AuthStep)(nil),              // 4: tazsh.v1.AuthStep
+	(*Hop)(nil),                   // 5: tazsh.v1.Hop
+	(*SessionPlan)(nil),           // 6: tazsh.v1.SessionPlan
+	(*TerminalSize)(nil),          // 7: tazsh.v1.TerminalSize
+	(*SessionOpenRequest)(nil),    // 8: tazsh.v1.SessionOpenRequest
+	(*SessionOpenResponse)(nil),   // 9: tazsh.v1.SessionOpenResponse
+	(*SessionInputRequest)(nil),   // 10: tazsh.v1.SessionInputRequest
+	(*SessionInputResponse)(nil),  // 11: tazsh.v1.SessionInputResponse
+	(*SessionResizeRequest)(nil),  // 12: tazsh.v1.SessionResizeRequest
+	(*SessionResizeResponse)(nil), // 13: tazsh.v1.SessionResizeResponse
+	(*SessionCloseRequest)(nil),   // 14: tazsh.v1.SessionCloseRequest
+	(*SessionCloseResponse)(nil),  // 15: tazsh.v1.SessionCloseResponse
+	(*SessionData)(nil),           // 16: tazsh.v1.SessionData
+	(*SessionClosed)(nil),         // 17: tazsh.v1.SessionClosed
+	(*HostKey)(nil),               // 18: tazsh.v1.HostKey
+	(*PromptAsk)(nil),             // 19: tazsh.v1.PromptAsk
+	(*PromptAnswer)(nil),          // 20: tazsh.v1.PromptAnswer
+	(*Notice)(nil),                // 21: tazsh.v1.Notice
+	(*Event)(nil),                 // 22: tazsh.v1.Event
+	(*Identity)(nil),              // 23: tazsh.v1.Identity
+	(*EffectiveConfig)(nil),       // 24: tazsh.v1.EffectiveConfig
+	(*Error)(nil),                 // 25: tazsh.v1.Error
 }
 var file_tazsh_v1_session_proto_depIdxs = []int32{
 	0,  // 0: tazsh.v1.AuthStep.kind:type_name -> tazsh.v1.AuthKind
-	20, // 1: tazsh.v1.AuthStep.identity:type_name -> tazsh.v1.Identity
-	21, // 2: tazsh.v1.Hop.config:type_name -> tazsh.v1.EffectiveConfig
+	23, // 1: tazsh.v1.AuthStep.identity:type_name -> tazsh.v1.Identity
+	24, // 2: tazsh.v1.Hop.config:type_name -> tazsh.v1.EffectiveConfig
 	4,  // 3: tazsh.v1.Hop.auth:type_name -> tazsh.v1.AuthStep
 	5,  // 4: tazsh.v1.SessionPlan.hops:type_name -> tazsh.v1.Hop
 	7,  // 5: tazsh.v1.SessionOpenRequest.size:type_name -> tazsh.v1.TerminalSize
 	7,  // 6: tazsh.v1.SessionResizeRequest.size:type_name -> tazsh.v1.TerminalSize
 	1,  // 7: tazsh.v1.SessionClosed.reason:type_name -> tazsh.v1.CloseReason
-	22, // 8: tazsh.v1.SessionClosed.error:type_name -> tazsh.v1.Error
+	25, // 8: tazsh.v1.SessionClosed.error:type_name -> tazsh.v1.Error
 	2,  // 9: tazsh.v1.PromptAsk.kind:type_name -> tazsh.v1.PromptKind
-	15, // 10: tazsh.v1.PromptAsk.host_key:type_name -> tazsh.v1.HostKey
-	13, // 11: tazsh.v1.Event.session_data:type_name -> tazsh.v1.SessionData
-	14, // 12: tazsh.v1.Event.session_closed:type_name -> tazsh.v1.SessionClosed
-	16, // 13: tazsh.v1.Event.prompt_ask:type_name -> tazsh.v1.PromptAsk
-	18, // 14: tazsh.v1.Event.notice:type_name -> tazsh.v1.Notice
+	18, // 10: tazsh.v1.PromptAsk.host_key:type_name -> tazsh.v1.HostKey
+	16, // 11: tazsh.v1.Event.session_data:type_name -> tazsh.v1.SessionData
+	17, // 12: tazsh.v1.Event.session_closed:type_name -> tazsh.v1.SessionClosed
+	19, // 13: tazsh.v1.Event.prompt_ask:type_name -> tazsh.v1.PromptAsk
+	21, // 14: tazsh.v1.Event.notice:type_name -> tazsh.v1.Notice
 	15, // [15:15] is the sub-list for method output_type
 	15, // [15:15] is the sub-list for method input_type
 	15, // [15:15] is the sub-list for extension type_name
@@ -1396,7 +1521,7 @@ func file_tazsh_v1_session_proto_init() {
 	}
 	file_tazsh_v1_catalog_proto_init()
 	file_tazsh_v1_error_proto_init()
-	file_tazsh_v1_session_proto_msgTypes[16].OneofWrappers = []any{
+	file_tazsh_v1_session_proto_msgTypes[19].OneofWrappers = []any{
 		(*Event_SessionData)(nil),
 		(*Event_SessionClosed)(nil),
 		(*Event_PromptAsk)(nil),
@@ -1408,7 +1533,7 @@ func file_tazsh_v1_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tazsh_v1_session_proto_rawDesc), len(file_tazsh_v1_session_proto_rawDesc)),
 			NumEnums:      3,
-			NumMessages:   17,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

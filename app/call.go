@@ -42,6 +42,10 @@ var methods = map[string]method{
 	"identity.edit":   handler((*App).EditIdentity),
 	"identity.remove": handler((*App).RemoveIdentity),
 	"session.plan":    handler((*App).PlanSession),
+	"session.open":    handler((*App).OpenSession),
+	"session.input":   handler((*App).SessionInput),
+	"session.resize":  handler((*App).ResizeSession),
+	"session.close":   handler((*App).CloseSession),
 }
 
 // Call runs a method with an encoded request and returns the encoded response: the

@@ -1,0 +1,376 @@
+package app
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	glider "github.com/gliderlabs/ssh"
+	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
+	"github.com/anasaljboor/tazsh/internal/sshx/sshxtest"
+)
+
+// sshTest is an App with one host, db-1 (identity k, user deploy), served in-process.
+type sshTest struct {
+	a       *App
+	srv     *sshxtest.Server
+	known   string // TAZsh's own known_hosts
+	keyFile string
+	events  chan *pb.Event
+}
+
+// serve starts a server for opt and an App whose catalog points at it. With trusted,
+// the server's host key is already on record. Keys in opt default to the identity's key.
+func serve(t *testing.T, opt sshxtest.Options, trusted bool) *sshTest {
+	t.Helper()
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &sshTest{known: filepath.Join(dir, "known_hosts"), keyFile: filepath.Join(dir, "id_test"), events: make(chan *pb.Event, 4096)}
+	if err := os.WriteFile(st.keyFile, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if opt.Keys == nil {
+		signer, err := ssh.NewSignerFromKey(priv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		opt.Keys = []ssh.PublicKey{signer.PublicKey()}
+	}
+	st.srv = sshxtest.New(t, opt)
+	if trusted {
+		line := knownhosts.Line([]string{knownhosts.Normalize(st.srv.Addr)}, st.srv.HostKey.PublicKey()) + "\n"
+		if err := os.WriteFile(st.known, []byte(line), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.a = newApp(t, dir)
+	host, port, _ := net.SplitHostPort(st.srv.Addr)
+	p, _ := strconv.Atoi(port)
+	must(st.a.AddIdentity(ctx, &pb.AddIdentityRequest{Identity: &pb.IdentityPatch{Name: ptr("k"), KeyRef: ptr(st.keyFile)}}))(t)
+	must(st.a.AddHost(ctx, &pb.AddHostRequest{Host: &pb.HostPatch{Name: ptr("db-1"), Address: ptr(host),
+		Settings: &pb.SettingsPatch{User: ptr("deploy"), Port: ptr(int32(p)), IdentityRef: ptr("k")}}}))(t) //nolint:gosec // a test port fits
+	t.Cleanup(st.a.Subscribe(func(e *pb.Event) { st.events <- e }))
+	return st
+}
+
+// open runs session.open through Call, so every error is also checked across the encoding.
+func (st *sshTest) open(t *testing.T, req *pb.SessionOpenRequest) (string, *Error) {
+	t.Helper()
+	in, err := proto.Marshal(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := st.a.Call(ctx, "session.open", in)
+	if err != nil {
+		got := &pb.Error{}
+		if uerr := proto.Unmarshal(out, got); uerr != nil || !proto.Equal(got, asError(err).Proto()) {
+			t.Fatalf("error does not survive Call: %v / %v", got, err)
+		}
+		return "", asError(err)
+	}
+	resp := &pb.SessionOpenResponse{}
+	if err := proto.Unmarshal(out, resp); err != nil {
+		t.Fatal(err)
+	}
+	return resp.GetSessionId(), nil
+}
+
+// until collects events until one makes done true, and returns that one and the output before it.
+func (st *sshTest) until(t *testing.T, done func(*pb.Event) bool) (*pb.Event, []*pb.SessionData) {
+	t.Helper()
+	var data []*pb.SessionData
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case e := <-st.events:
+			if done(e) {
+				return e, data
+			}
+			if d := e.GetSessionData(); d != nil {
+				data = append(data, d)
+			}
+		case <-timeout:
+			t.Fatalf("event not seen; output so far %q", joined(data))
+		}
+	}
+}
+
+func isClosed(e *pb.Event) bool { return e.GetSessionClosed() != nil }
+
+func joined(data []*pb.SessionData) string {
+	var b bytes.Buffer
+	for _, d := range data {
+		b.Write(d.GetData())
+	}
+	return b.String()
+}
+
+func TestSessionOutputInOrder(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, true)
+	id, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: `read line; echo "got $line"; seq 1 20000; exit 7`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(st.a.SessionInput(ctx, &pb.SessionInputRequest{SessionId: id, Data: []byte("hi\n")}))(t)
+	e, data := st.until(t, isClosed)
+	var want strings.Builder
+	want.WriteString("got hi\n")
+	for i := 1; i <= 20000; i++ {
+		fmt.Fprintln(&want, i)
+	}
+	if got := joined(data); got != want.String() {
+		t.Errorf("output differs: %d bytes, want %d", len(got), want.Len())
+	}
+	if len(data) < 2 {
+		t.Errorf("%d output events: want batches", len(data))
+	}
+	for _, d := range data {
+		if len(d.GetData()) > batchSize+32<<10 { // one write past the limit at most (x/crypto writes up to 32 KiB)
+			t.Errorf("batch of %d bytes", len(d.GetData()))
+		}
+	}
+	c := e.GetSessionClosed()
+	if c.GetSessionId() != id || c.GetReason() != pb.CloseReason_CLOSE_REASON_EXITED || c.GetExitCode() != 7 {
+		t.Errorf("closed: %v", c)
+	}
+	if _, err := st.a.SessionInput(ctx, &pb.SessionInputRequest{SessionId: id}); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Errorf("input after the end: %v", err)
+	}
+}
+
+func TestSessionResize(t *testing.T) {
+	st := serve(t, sshxtest.Options{Shell: func(s glider.Session) {
+		p, winCh, _ := s.Pty()
+		_, _ = fmt.Fprintf(s, "start %s %dx%d;", p.Term, p.Window.Width, p.Window.Height)
+		for w := range winCh {
+			if w.Width == 120 {
+				_, _ = fmt.Fprintf(s, "resized %dx%d", w.Width, w.Height)
+				_ = s.Exit(0)
+				return
+			}
+		}
+	}}, true)
+	id, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Pty: true, Term: "vt100", Size: &pb.TerminalSize{Cols: 100, Rows: 30}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.until(t, func(e *pb.Event) bool { return strings.HasPrefix(string(e.GetSessionData().GetData()), "start") })
+	must(st.a.ResizeSession(ctx, &pb.SessionResizeRequest{SessionId: id, Size: &pb.TerminalSize{Cols: 120, Rows: 40}}))(t)
+	e, data := st.until(t, isClosed)
+	if joined(data) != "resized 120x40" || e.GetSessionClosed().GetReason() != pb.CloseReason_CLOSE_REASON_EXITED {
+		t.Errorf("output %q, %v", joined(data), e)
+	}
+}
+
+func TestSessionClose(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, true)
+	id, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "sleep 10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	must(st.a.CloseSession(ctx, &pb.SessionCloseRequest{SessionId: id}))(t)
+	if e, _ := st.until(t, isClosed); e.GetSessionClosed().GetReason() != pb.CloseReason_CLOSE_REASON_CLOSED {
+		t.Errorf("closed: %v", e)
+	}
+	for name, call := range map[string]func() error{
+		"input":  func() error { _, err := st.a.SessionInput(ctx, &pb.SessionInputRequest{SessionId: id}); return err },
+		"resize": func() error { _, err := st.a.ResizeSession(ctx, &pb.SessionResizeRequest{SessionId: id}); return err },
+		"close":  func() error { _, err := st.a.CloseSession(ctx, &pb.SessionCloseRequest{SessionId: id}); return err },
+	} {
+		if err := call(); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
+			t.Errorf("%s on a closed session: %v", name, err)
+		}
+	}
+}
+
+func TestSessionConnectionLost(t *testing.T) {
+	st := serve(t, sshxtest.Options{Shell: func(s glider.Session) {
+		_ = s.Context().Value(glider.ContextKeyConn).(*ssh.ServerConn).Close() //nolint:forcetypeassert // glider stores the conn
+	}}, true)
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1"}); err != nil {
+		t.Fatal(err)
+	}
+	e, _ := st.until(t, isClosed)
+	c := e.GetSessionClosed()
+	if c.GetReason() != pb.CloseReason_CLOSE_REASON_CONNECTION_LOST || c.GetExitCode() != 255 ||
+		c.GetError().GetCode() != pb.ErrorCode_ERROR_CODE_CONNECTION_LOST || c.GetError().GetMessage() != "connection to db-1 lost" {
+		t.Errorf("closed: %v", c)
+	}
+}
+
+func TestSessionUnknownHostKey(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		answer  *pb.PromptAnswer // nil: not interactive
+		trusted bool
+	}{
+		{"yes", &pb.PromptAnswer{Answer: []byte("yes")}, true},
+		{"no", &pb.PromptAnswer{Answer: []byte("no")}, false},
+		{"cancel", &pb.PromptAnswer{Cancel: true}, false},
+		{"not interactive", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := serve(t, sshxtest.Options{}, false)
+			var asked []*pb.PromptAsk
+			st.a.Subscribe(func(e *pb.Event) {
+				if q := e.GetPromptAsk(); q != nil {
+					asked = append(asked, q)
+					if err := st.a.Respond(q.GetPromptId(), tt.answer); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: tt.answer != nil})
+			_, statErr := os.Stat(st.known)
+			if tt.trusted {
+				if err != nil || statErr != nil {
+					t.Fatalf("open: %v; known_hosts: %v", err, statErr)
+				}
+				st.until(t, isClosed)
+			} else if err == nil || err.Code != pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN || statErr == nil {
+				t.Fatalf("open: %v; known_hosts: %v", err, statErr)
+			}
+			if tt.answer == nil {
+				if len(asked) != 0 {
+					t.Errorf("asked %d questions", len(asked))
+				}
+				return
+			}
+			fp := ssh.FingerprintSHA256(st.srv.HostKey.PublicKey())
+			if len(asked) != 1 || asked[0].GetKind() != pb.PromptKind_PROMPT_KIND_HOST_KEY || asked[0].GetHostKey().GetFingerprint() != fp ||
+				!strings.Contains(asked[0].GetMessage(), fp) || asked[0].GetSecret() {
+				t.Errorf("asked %v", asked)
+			}
+			if err := st.a.Respond(asked[0].GetPromptId(), tt.answer); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
+				t.Errorf("second answer: %v", err)
+			}
+		})
+	}
+}
+
+func TestSessionHostKeyMismatch(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, false)
+	other := sshxtest.NewSigner(t).PublicKey()
+	if err := os.WriteFile(st.known, []byte(knownhosts.Line([]string{knownhosts.Normalize(st.srv.Addr)}, other)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prompted := false
+	st.a.Subscribe(func(e *pb.Event) { prompted = prompted || e.GetPromptAsk() != nil })
+	_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Interactive: true})
+	if err == nil || err.Code != pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH {
+		t.Fatalf("open: %v", err)
+	}
+	want := &pb.HostKeyMismatch{Host: st.srv.Addr, Type: ssh.KeyAlgoED25519, Fingerprint: ssh.FingerprintSHA256(st.srv.HostKey.PublicKey()),
+		Known: []*pb.KnownKey{{File: st.known, Line: 1, Type: ssh.KeyAlgoED25519, Fingerprint: ssh.FingerprintSHA256(other)}}}
+	if !proto.Equal(err.Mismatch, want) || prompted || !strings.HasPrefix(err.Message, "connect db-1: target (db-1, "+st.srv.Addr+"): ") {
+		t.Errorf("err %v\nmismatch %v\nprompted %v", err, err.Mismatch, prompted)
+	}
+}
+
+func TestSessionAuthFailed(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}}, true)
+	_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1"})
+	if err == nil || err.Code != pb.ErrorCode_ERROR_CODE_AUTH_FAILED {
+		t.Fatalf("open: %v", err)
+	}
+	if want := []string{"key " + st.keyFile + " (identity k)"}; !slices.Equal(err.Tried, want) {
+		t.Errorf("tried %q, want %q", err.Tried, want)
+	}
+	key, rerr := os.ReadFile(st.keyFile)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	b, _ := pem.Decode(key)
+	encoded, _ := proto.Marshal(err.Proto())
+	if bytes.Contains(encoded, b.Bytes[len(b.Bytes)-40:]) || strings.Contains(err.Message, "PRIVATE KEY") {
+		t.Error("the error carries key material")
+	}
+}
+
+func TestCloseEndsSessions(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, true)
+	runtime.GC()
+	before := runtime.NumGoroutine()
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "sleep 10"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select { // Close waited: the event is already there
+	case e := <-st.events:
+		if e.GetSessionClosed().GetReason() != pb.CloseReason_CLOSE_REASON_CLOSED {
+			t.Errorf("event %v", e)
+		}
+	default:
+		t.Fatal("no SessionClosed by the time Close returned")
+	}
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1"}); err == nil || err.Code != pb.ErrorCode_ERROR_CODE_UNAVAILABLE {
+		t.Errorf("open after Close: %v", err)
+	}
+	// The server's side of the connection winds down on its own time: wait for it, briefly.
+	for i := 0; runtime.NumGoroutine() > before; i++ {
+		if i == 200 {
+			buf := make([]byte, 1<<16)
+			t.Fatalf("%d goroutines, %d before:\n%s", runtime.NumGoroutine(), before, buf[:runtime.Stack(buf, true)])
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A password question is a PASSWORD prompt marked secret, so a front end never shows what is typed.
+func TestSessionPasswordPrompt(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}, Password: "pw"}, true)
+	var asked []*pb.PromptAsk
+	st.a.Subscribe(func(e *pb.Event) {
+		if q := e.GetPromptAsk(); q != nil {
+			asked = append(asked, q)
+			if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{Answer: []byte("pw")}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := st.until(t, isClosed); e.GetSessionClosed().GetReason() != pb.CloseReason_CLOSE_REASON_EXITED {
+		t.Errorf("closed: %v", e)
+	}
+	if len(asked) != 1 || asked[0].GetKind() != pb.PromptKind_PROMPT_KIND_PASSWORD || !asked[0].GetSecret() ||
+		asked[0].GetMessage() != "Password for deploy@db-1: " {
+		t.Errorf("asked %v", asked)
+	}
+}
+
+// An answer that comes too late is refused and wiped: it may be a password.
+func TestRespondUnknownPromptClearsAnswer(t *testing.T) {
+	ans := &pb.PromptAnswer{Answer: []byte("hunter2")}
+	if err := newApp(t, t.TempDir()).Respond("p1", ans); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("err = %v", err)
+	}
+	if !bytes.Equal(ans.GetAnswer(), make([]byte, 7)) {
+		t.Errorf("answer kept: %q", ans.GetAnswer())
+	}
+}

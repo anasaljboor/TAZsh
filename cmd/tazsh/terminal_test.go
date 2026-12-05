@@ -9,7 +9,7 @@ import (
 
 	"github.com/creack/pty"
 
-	"github.com/anasaljboor/tazsh/internal/sshx"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 func TestTermPrompterNotATerminal(t *testing.T) {
@@ -19,7 +19,7 @@ func TestTermPrompterNotATerminal(t *testing.T) {
 	}
 	defer func() { _ = f.Close() }()
 	p := termPrompter{in: f, out: &bytes.Buffer{}}
-	if _, err := p.Prompt(sshx.Question{Message: "q? "}); !errors.Is(err, errNotInteractive) || p.Interactive() {
+	if _, err := p.Prompt(&pb.PromptAsk{Message: "q? "}); !errors.Is(err, errNotInteractive) || p.Interactive() {
 		t.Errorf("err = %v", err)
 	}
 }
@@ -46,14 +46,14 @@ func TestTermPrompterOnTerminal(t *testing.T) {
 		if _, err := screen.Write([]byte(tt.typed)); err != nil {
 			t.Fatal(err)
 		}
-		got, err := p.Prompt(sshx.Question{Message: "Q? ", Secret: tt.secret})
+		got, err := p.Prompt(&pb.PromptAsk{Message: "Q? ", Secret: tt.secret})
 		if err != nil || string(got) != tt.want {
 			t.Errorf("secret=%v: got %q, err %v", tt.secret, got, err)
 		}
 		if !tt.secret {
 			// Drop "next" and the echo before the secret round.
 			_, _ = screen.Write([]byte("\n"))
-			_, _ = p.Prompt(sshx.Question{})
+			_, _ = p.Prompt(&pb.PromptAsk{})
 		}
 	}
 	if !strings.HasPrefix(shown.String(), "Q? ") {
