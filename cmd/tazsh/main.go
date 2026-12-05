@@ -24,6 +24,7 @@ import (
 var version = "dev"
 
 const usage = `usage:
+  tazsh ui        browse hosts full screen (also: tazsh with no arguments, in a terminal)
   tazsh import [--group NAME] [--update] [--dry-run] FILE   (FILE "-" reads stdin)
   tazsh ls
   tazsh connect HOST [--dry-run] [-t] [-- COMMAND [ARGS...]]   (exits with the remote exit status)
@@ -56,8 +57,13 @@ func main() {
 // run is the whole CLI; it returns the exit code: 0 ok, 1 error, 2 bad usage.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
-		return 2
+		_, in := terminal(stdin)
+		_, out := terminal(stdout)
+		if !in || !out {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		args = []string{"ui"}
 	}
 	var err error
 	switch args[0] {
@@ -66,6 +72,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "import":
 		err = cmdImport(args[1:], stdin, stdout, stderr)
+	case "ui":
+		if len(args) > 1 {
+			err = errUsage
+		} else {
+			err = cmdUI(stdin, stdout)
+		}
 	case "connect":
 		err = cmdConnect(args[1:], stdin, stdout, stderr)
 	case "ls":

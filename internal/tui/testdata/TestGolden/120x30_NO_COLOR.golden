@@ -1,0 +1,30 @@
+TAZsh                                                                                                            7 hosts
+> ▾ homelab                                     dev │ homelab  dev                                                            
+    ▸ lab                                        │ group homelab                                                           
+      ci-runner  #ci                         dev │                                                                      
+  ▾ acme                                 PROD │ env       dev                                                        
+    ▸ prod                                       │ hosts     1                                                          
+    ▸ staging                            staging │ groups    lab                                                        
+      gateway  #edge                        PROD │                                                                      
+    personal-vps                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                                                                                        
+↑↓ move  ←→ fold  enter connect  / search  ? help  q quit                                                               

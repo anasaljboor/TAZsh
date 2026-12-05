@@ -1,0 +1,24 @@
+[1mTAZsh[0m                                                                    7 hosts
+[7m> ▾ homelab                                                                [0m     [2mdev[0m
+    ▸ lab                                                                       
+      ci-runner  #ci                                                         [2mdev[0m
+  ▾ acme                                                                 [1;38;5;231;48;5;160mPROD[0m
+    ▸ prod                                                                      
+    ▸ staging                                                            [38;5;180mstaging[0m
+      gateway  #edge                                                        [1;38;5;231;48;5;160mPROD[0m
+    personal-vps                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+[2m↑↓ move  ←→ fold  enter connect  / search  i details  ? help  q quit[0m            

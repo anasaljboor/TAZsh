@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/anasaljboor/tazsh/internal/core"
@@ -194,52 +193,18 @@ func hostShow(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err //nolint:wrapcheck // already names the host
 	}
-	cfg, err := core.Resolve(c, id, d)
+	rows, err := core.Details(c, id, d)
 	if err != nil {
 		return err //nolint:wrapcheck // already names the host
 	}
-
-	from := func(src core.Source) string {
-		switch {
-		case src == "host":
-			return "set on host"
-		case src == "identity":
-			return "from identity " + cfg.Identity.Name
-		case strings.HasPrefix(string(src), "group:"):
-			return "from group " + core.GroupPath(c, strings.TrimPrefix(string(src), "group:"))
-		}
-		return string(src) // "default"
-	}
-	row := func(label, value, source string) {
-		fmt.Fprintln(stdout, strings.TrimRight(fmt.Sprintf("  %-9s %-16s %s", label, value, source), " "))
-	}
-
 	fmt.Fprintf(stdout, "%s   (%s)\n", core.HostPath(c, id), id)
-	row("address", cfg.Address, "")
-	row("user", cfg.User, from(cfg.Sources.User))
-	row("port", strconv.Itoa(cfg.Port), from(cfg.Sources.Port))
-	if cfg.Identity != nil {
-		row("identity", cfg.Identity.Name, from(cfg.Sources.Identity))
-	} else {
-		row("identity", "-", "")
-	}
-	switch cfg.Env {
-	case "":
-		row("env", "-", "")
-	case "prod":
-		row("env", "PROD", from(cfg.Sources.Env))
-	default:
-		row("env", string(cfg.Env), from(cfg.Sources.Env))
-	}
-	if len(cfg.JumpChain) > 0 {
-		var via []string
-		for _, j := range cfg.JumpChain {
-			via = append(via, core.HostPath(c, j.HostID))
-		}
-		row("via", strings.Join(via, " > "), "")
-	}
-	if tags := c.Hosts[id].Tags; len(tags) > 0 {
-		row("tags", "#"+strings.Join(tags, " #"), "")
+	for _, r := range rows {
+		fmt.Fprintln(stdout, detailLine(r))
 	}
 	return nil
+}
+
+// detailLine is one `host show` row: "  label     value            source".
+func detailLine(r core.DetailRow) string {
+	return strings.TrimRight(fmt.Sprintf("  %-9s %-16s %s", r.Label, r.Value, r.From), " ")
 }

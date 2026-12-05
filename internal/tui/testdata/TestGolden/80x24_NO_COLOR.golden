@@ -1,0 +1,24 @@
+TAZsh                                                                    7 hosts
+> ▾ homelab                                                                     dev
+    ▸ lab                                                                       
+      ci-runner  #ci                                                         dev
+  ▾ acme                                                                 PROD
+    ▸ prod                                                                      
+    ▸ staging                                                            staging
+      gateway  #edge                                                        PROD
+    personal-vps                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+↑↓ move  ←→ fold  enter connect  / search  i details  ? help  q quit            

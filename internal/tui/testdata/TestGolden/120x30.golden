@@ -1,0 +1,30 @@
+[1mTAZsh[0m                                                                                                            7 hosts
+[7m> ▾ homelab                                [0m     [2mdev[0m │ [1mhomelab[0m  [2mdev[0m                                                            
+    ▸ lab                                        │ group homelab                                                           
+      ci-runner  #ci                         [2mdev[0m │                                                                      
+  ▾ acme                                 [1;38;5;231;48;5;160mPROD[0m │ env       dev                                                        
+    ▸ prod                                       │ hosts     1                                                          
+    ▸ staging                            [38;5;180mstaging[0m │ groups    lab                                                        
+      gateway  #edge                        [1;38;5;231;48;5;160mPROD[0m │                                                                      
+    personal-vps                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                 │                                                                      
+                                                                                                                        
+[2m↑↓ move  ←→ fold  enter connect  / search  ? help  q quit[0m                                                               
