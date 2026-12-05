@@ -363,3 +363,14 @@ func TestSessionPasswordPrompt(t *testing.T) {
 		t.Errorf("asked %v", asked)
 	}
 }
+
+// An answer that comes too late is refused and wiped: it may be a password.
+func TestRespondUnknownPromptClearsAnswer(t *testing.T) {
+	ans := &pb.PromptAnswer{Answer: []byte("hunter2")}
+	if err := newApp(t, t.TempDir()).Respond("p1", ans); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Fatalf("err = %v", err)
+	}
+	if !bytes.Equal(ans.GetAnswer(), make([]byte, 7)) {
+		t.Errorf("answer kept: %q", ans.GetAnswer())
+	}
+}

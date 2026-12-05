@@ -68,13 +68,14 @@ func (a *App) emit(e *pb.Event) {
 }
 
 // Respond answers the PromptAsk with promptID. An answer to a prompt that is gone
-// (answered, or its session ended) is NOT_FOUND.
+// (answered, or its session ended) is NOT_FOUND, and its bytes are zeroed.
 func (a *App) Respond(promptID string, answer *pb.PromptAnswer) error {
 	a.mu.Lock()
 	ch, ok := a.prompts[promptID]
 	delete(a.prompts, promptID)
 	a.mu.Unlock()
 	if !ok {
+		clear(answer.GetAnswer()) // a password typed too late is still a password
 		return &Error{Code: pb.ErrorCode_ERROR_CODE_NOT_FOUND, Message: fmt.Sprintf("prompt %q: not found", promptID), Field: "prompt_id"}
 	}
 	ch <- answer // buffered: never blocks
