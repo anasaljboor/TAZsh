@@ -1,0 +1,6 @@
+version: v2
+plugins:
+  # protoc-gen-go at the version go.mod pins for google.golang.org/protobuf.
+  - local: [go, run, google.golang.org/protobuf/cmd/protoc-gen-go]
+    out: gen/go
+    opt: paths=source_relative

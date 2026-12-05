@@ -1,0 +1,151 @@
+syntax = "proto3";
+
+package tazsh.v1;
+
+import "tazsh/v1/catalog.proto";
+
+option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
+
+// SettingField names a field of Settings, for SettingsPatch.unset.
+enum SettingField {
+  SETTING_FIELD_UNSPECIFIED = 0;
+  SETTING_FIELD_USER = 1;
+  SETTING_FIELD_PORT = 2;
+  SETTING_FIELD_IDENTITY = 3;
+  SETTING_FIELD_JUMP_HOST = 4;
+  SETTING_FIELD_ENV = 5;
+}
+
+// SettingsPatch changes the settings that are set and clears the ones in unset
+// (the CLI's --user ... --unset port). A field both set and in unset is INVALID_ARGUMENT.
+message SettingsPatch {
+  optional string user = 1;
+  optional int32 port = 2;
+  optional string identity_ref = 3; // an identity ref
+  optional string jump_host_ref = 4; // a host ref
+  optional Env env = 5; // ENV_UNSPECIFIED is INVALID_ARGUMENT: clear it with unset
+  repeated SettingField unset = 6;
+}
+
+// HostPatch changes the fields that are set. On host.add, name and address are required.
+message HostPatch {
+  optional string name = 1;
+  optional string address = 2;
+  SettingsPatch settings = 3;
+  repeated string tags_add = 4;
+  repeated string tags_remove = 5; // host.edit only
+}
+
+// GroupPatch changes the fields that are set. On group.add, name is required.
+message GroupPatch {
+  optional string name = 1;
+  optional string parent_ref = 2; // a group ref; "" moves the group to the top level
+  SettingsPatch settings = 3;
+}
+
+// IdentityField names a field of Identity, for IdentityPatch.unset.
+enum IdentityField {
+  IDENTITY_FIELD_UNSPECIFIED = 0;
+  IDENTITY_FIELD_USERNAME = 1;
+}
+
+// IdentityPatch changes the fields that are set. On identity.add, name and key_ref are required.
+message IdentityPatch {
+  optional string name = 1;
+  optional string key_ref = 2; // a path to the private key file; never key bytes
+  optional string username = 3;
+  repeated IdentityField unset = 4;
+}
+
+// Every edit may name the revision it was based on (Catalog.revision); if the catalog has
+// been saved since, the edit fails with CONFLICT. Not set: the edit applies to the latest catalog.
+
+// host.add
+message AddHostRequest {
+  HostPatch host = 1;
+  string group_ref = 2; // "": top level
+  optional int64 base_revision = 3;
+}
+
+// host.edit
+message EditHostRequest {
+  string host_ref = 1;
+  HostPatch patch = 2;
+  optional int64 base_revision = 3;
+}
+
+// host.move
+message MoveHostRequest {
+  string host_ref = 1;
+  string group_ref = 2; // "": top level
+  optional int64 base_revision = 3;
+}
+
+// host.remove: IN_USE while it is another host's or group's jump host.
+message RemoveHostRequest {
+  string host_ref = 1;
+  optional int64 base_revision = 2;
+}
+
+// group.add
+message AddGroupRequest {
+  GroupPatch group = 1;
+  optional int64 base_revision = 2;
+}
+
+// group.edit
+message EditGroupRequest {
+  string group_ref = 1;
+  GroupPatch patch = 2;
+  optional int64 base_revision = 3;
+}
+
+// group.remove: IN_USE while it holds hosts or groups.
+message RemoveGroupRequest {
+  string group_ref = 1;
+  optional int64 base_revision = 2;
+}
+
+// identity.add
+message AddIdentityRequest {
+  IdentityPatch identity = 1;
+  optional int64 base_revision = 2;
+}
+
+// identity.edit
+message EditIdentityRequest {
+  string identity_ref = 1;
+  IdentityPatch patch = 2;
+  optional int64 base_revision = 3;
+}
+
+// identity.remove: IN_USE while a host or group uses it.
+message RemoveIdentityRequest {
+  string identity_ref = 1;
+  optional int64 base_revision = 2;
+}
+
+// WarningCode says what a warning is about, so front ends can word or place it.
+enum WarningCode {
+  WARNING_CODE_UNSPECIFIED = 0;
+  WARNING_CODE_KEY_NOT_FOUND = 1; // key_ref names no file (saved anyway)
+  WARNING_CODE_KEY_IS_PUBLIC = 2; // key_ref ends in .pub
+  WARNING_CODE_IMPORT_LINE = 3; // a line of an imported config was skipped or changed
+  WARNING_CODE_IMPORT_MERGE = 4; // merging an import changed something
+}
+
+message Warning {
+  WarningCode code = 1;
+  string message = 2;
+  int32 line = 3; // WARNING_CODE_IMPORT_LINE: the line in the imported file
+  string subject = 4; // what it is about, e.g. the key_ref
+}
+
+// ChangeResponse answers every add, edit, move and remove.
+message ChangeResponse {
+  string id = 1;
+  string path = 2; // after the change; for remove, the path it had
+  string previous_path = 3; // move only: where it was
+  int64 revision = 4; // the catalog's new revision
+  repeated Warning warnings = 5;
+}

@@ -32,6 +32,8 @@ internal/vault/         encryption, master password, key material   (SECURITY-CR
 internal/sshx/          connect, ProxyJump chains, port forwards, known_hosts
 internal/importer/      ~/.ssh/config import
 internal/tui/           Bubble Tea UI, no business logic
+proto/tazsh/v1/         protobuf contract of the app API (spec 007); fields only added, never renumbered
+gen/go/                 code generated from proto/ by `make proto`, committed, never edited by hand
 gui/                    Wails app (phase 2), calls internal/* only through a thin API
 docs/                   specs/, DESIGN.md, decisions/
 testdata/               fixtures, sample ssh configs (fake hosts only)
@@ -50,6 +52,7 @@ make lint        # golangci-lint run
 make sec         # gosec ./... && govulncheck ./...
 make e2e         # spins up openssh-server test containers, runs ./e2e/...
 make run         # go run ./cmd/tazsh
+make proto       # buf generate into gen/go (CI fails if it changes anything)
 ```
 
 A task is done only when `make test lint sec` passes. Run `make e2e` for anything in `sshx/`.

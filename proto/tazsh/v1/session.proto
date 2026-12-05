@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package tazsh.v1;
+
+import "tazsh/v1/catalog.proto";
+import "tazsh/v1/error.proto";
+
+option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
+
+// session.plan: the route and what each hop would try to log in with,
+// touching no network and no key file (what `tazsh connect --dry-run` prints).
+message SessionPlanRequest {
+  string host_ref = 1;
+  bool interactive = 2; // the front end can answer prompts (password, keyboard-interactive)
+}
+
+enum AuthKind {
+  AUTH_KIND_UNSPECIFIED = 0;
+  AUTH_KIND_AGENT = 1;
+  AUTH_KIND_KEY = 2;
+  AUTH_KIND_KEYBOARD_INTERACTIVE = 3;
+  AUTH_KIND_PASSWORD = 4;
+}
+
+message AuthStep {
+  AuthKind kind = 1;
+  Identity identity = 2; // AUTH_KIND_KEY only
+}
+
+message Hop {
+  EffectiveConfig config = 1; // its jump_chain is empty here: the plan lists every hop
+  repeated AuthStep auth = 2; // in the order they are tried; empty: nothing to try
+}
+
+message SessionPlan {
+  repeated Hop hops = 1; // outermost jump first, the target last
+}
+
+message TerminalSize {
+  int32 cols = 1;
+  int32 rows = 2;
+}
+
+// session.open: connect and start a shell or command. Output and the end arrive as events.
+message SessionOpenRequest {
+  string host_ref = 1;
+  string command = 2; // "": a login shell
+  bool pty = 3;
+  TerminalSize size = 4; // pty only
+  string term = 5; // TERM for the remote; "": xterm-256color
+  bool interactive = 6; // prompts may be asked; false: unknown host keys fail with HOST_KEY_UNKNOWN
+}
+
+message SessionOpenResponse {
+  string session_id = 1;
+}
+
+// session.input
+message SessionInputRequest {
+  string session_id = 1;
+  bytes data = 2;
+}
+
+// session.resize
+message SessionResizeRequest {
+  string session_id = 1;
+  TerminalSize size = 2;
+}
+
+// session.close
+message SessionCloseRequest {
+  string session_id = 1;
+}
+
+// SessionData is output, in order, batched.
+message SessionData {
+  string session_id = 1;
+  bytes data = 2;
+  bool stderr = 3; // without a pty, the remote's stderr
+}
+
+enum CloseReason {
+  CLOSE_REASON_UNSPECIFIED = 0;
+  CLOSE_REASON_EXITED = 1; // the remote command exited: exit_code is its status
+  CLOSE_REASON_SIGNALED = 2; // the remote command was killed by signal: exit_code 255
+  CLOSE_REASON_CONNECTION_LOST = 3; // exit_code 255
+  CLOSE_REASON_CLOSED = 4; // session.close or App.Close
+  CLOSE_REASON_FAILED = 5; // could not connect or start: see error
+}
+
+message SessionClosed {
+  string session_id = 1;
+  CloseReason reason = 2;
+  int32 exit_code = 3; // as ssh exits: the remote status, or 255
+  string signal = 4; // CLOSE_REASON_SIGNALED: e.g. "KILL"
+  Error error = 5; // CLOSE_REASON_FAILED and CLOSE_REASON_CONNECTION_LOST
+}
+
+enum PromptKind {
+  PROMPT_KIND_UNSPECIFIED = 0;
+  PROMPT_KIND_HOST_KEY = 1; // trust an unknown host key? answer "yes" to trust
+  PROMPT_KIND_PASSPHRASE = 2;
+  PROMPT_KIND_PASSWORD = 3;
+  PROMPT_KIND_KEYBOARD_INTERACTIVE = 4;
+}
+
+message HostKey {
+  string host = 1; // as the server is reached, e.g. "[10.0.0.5]:2222"
+  string type = 2; // e.g. "ssh-ed25519"
+  string fingerprint = 3; // SHA256:...
+}
+
+// PromptAsk asks the user something; answer with App.Respond(prompt_id, PromptAnswer).
+message PromptAsk {
+  string prompt_id = 1;
+  string session_id = 2;
+  PromptKind kind = 3;
+  string message = 4; // the full question, ready to show
+  bool secret = 5; // do not echo the answer
+  HostKey host_key = 6; // PROMPT_KIND_HOST_KEY only
+}
+
+// PromptAnswer is the user's answer.
+// SECRET: for passphrases and passwords it carries the secret in plaintext. It is the only
+// message that ever does. Never log it, keep it no longer than needed, zero it after use.
+message PromptAnswer {
+  bytes answer = 1;
+  bool cancel = 2; // the user declined to answer
+}
+
+// Notice tells the user something without asking (e.g. a keyboard-interactive banner).
+message Notice {
+  string session_id = 1;
+  string message = 2;
+}
+
+// Event is what App.Subscribe delivers.
+message Event {
+  oneof event {
+    SessionData session_data = 1;
+    SessionClosed session_closed = 2;
+    PromptAsk prompt_ask = 3;
+    Notice notice = 4;
+  }
+}

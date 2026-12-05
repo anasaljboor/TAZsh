@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package tazsh.v1;
+
+import "tazsh/v1/edit.proto";
+
+option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
+
+// catalog.import: merge an OpenSSH client config into the catalog. The app parses
+// only these bytes: it never follows Include and never opens key files.
+message ImportRequest {
+  bytes config = 1; // the file's contents
+  string group = 2; // top-level group the hosts land in, e.g. "Imported"
+  bool update = 3; // overwrite changed hosts instead of skipping them
+  bool dry_run = 4; // report, save nothing
+  optional int64 base_revision = 5;
+}
+
+message TagsAdded {
+  string host = 1; // host name
+  repeated string tags = 2;
+}
+
+// ImportReport says what the import found and did. Host lists hold names, identity lists key refs.
+message ImportReport {
+  int32 hosts_found = 1;
+  repeated Warning warnings = 2; // parse warnings (with line), then merge warnings
+  repeated string added = 3;
+  repeated string updated = 4;
+  repeated string unchanged = 5;
+  repeated string skipped = 6;
+  repeated TagsAdded tags_added = 7;
+  repeated string identities_added = 8;
+  repeated string identities_reused = 9;
+  bool saved = 10; // false for a dry run and when nothing was found
+  int64 revision = 11; // the catalog's revision after the import
+}
