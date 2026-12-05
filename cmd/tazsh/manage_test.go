@@ -252,3 +252,41 @@ func TestPastedKeyNeverEchoed(t *testing.T) {
 		t.Error("identity with key material was saved")
 	}
 }
+
+// A failed lookup names the flag it came from; an import error names the file. The CLI maps
+// app/'s request fields and messages to these, so a rename in app/ must fail here.
+func TestErrorWording(t *testing.T) {
+	h := home(t)
+	ok(t, "group", "add", "acme")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"host", "add", "x", "--address", "10.0.0.1", "--identity", "nope"}, `tazsh: --identity: identity "nope": not found`},
+		{[]string{"host", "add", "x", "--address", "10.0.0.1", "--group", "nope"}, `tazsh: --group: group "nope": not found`},
+		{[]string{"host", "add", "x", "--address", "10.0.0.1", "--jump", "nope"}, `tazsh: --jump: host "nope": not found`},
+		{[]string{"host", "edit", "nope", "--port", "22"}, `tazsh: host "nope": not found`},
+		{[]string{"host", "mv", "nope", "acme"}, `tazsh: host "nope": not found`},
+		{[]string{"group", "add", "y", "--parent", "nope"}, `tazsh: --parent: group "nope": not found`},
+		{[]string{"group", "edit", "acme", "--parent", "nope"}, `tazsh: --parent: group "nope": not found`},
+		{[]string{"group", "edit", "acme", "--parent", ""}, `tazsh: --parent: group "": not found`},
+		{[]string{"group", "edit", "acme", "--identity", "nope"}, `tazsh: --identity: identity "nope": not found`},
+		{[]string{"import", "--group", "a/b", fixture}, "tazsh: import " + fixture + ": merge import: "},
+	} {
+		if errOut := fails(t, 1, tt.args...); !strings.HasPrefix(lastLine(errOut), tt.want) {
+			t.Errorf("%q: stderr\n%s\nwant a last line starting %q", tt.args, errOut, tt.want)
+		}
+	}
+	// A database it cannot open is not the file's fault: no "import FILE:".
+	if err := os.WriteFile(filepath.Join(h, "tazsh.db"), []byte("not a database, just text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if errOut := fails(t, 1, "import", fixture); !strings.HasPrefix(lastLine(errOut), "tazsh: open database: ") {
+		t.Errorf("unreadable database: stderr\n%s", errOut)
+	}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return lines[len(lines)-1]
+}

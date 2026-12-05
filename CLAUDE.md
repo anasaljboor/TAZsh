@@ -32,6 +32,7 @@ internal/vault/         encryption, master password, key material   (SECURITY-CR
 internal/sshx/          connect, ProxyJump chains, port forwards, known_hosts
 internal/importer/      ~/.ssh/config import
 internal/tui/           Bubble Tea UI, no business logic
+app/                    the app API: use cases every front end calls, typed and via Call (spec 007)
 proto/tazsh/v1/         protobuf contract of the app API (spec 007); fields only added, never renumbered
 gen/go/                 code generated from proto/ by `make proto`, committed, never edited by hand
 gui/                    Wails app (phase 2), calls internal/* only through a thin API
