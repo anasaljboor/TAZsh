@@ -92,5 +92,17 @@ func lookup[T any](kind, ref string, m map[string]T, path func(id string) string
 		paths[i] = path(id)
 	}
 	slices.Sort(paths)
-	return "", fmt.Errorf("%s %q is %w, it matches: %s", kind, ref, ErrAmbiguous, strings.Join(paths, "; "))
+	return "", &AmbiguousError{Kind: kind, Ref: ref, Candidates: paths}
 }
+
+// AmbiguousError is a reference that matches more than one entity. It wraps ErrAmbiguous.
+type AmbiguousError struct {
+	Kind, Ref  string
+	Candidates []string // display paths (IDs for identities), sorted
+}
+
+func (e *AmbiguousError) Error() string {
+	return fmt.Sprintf("%s %q is %v, it matches: %s", e.Kind, e.Ref, ErrAmbiguous, strings.Join(e.Candidates, "; "))
+}
+
+func (e *AmbiguousError) Unwrap() error { return ErrAmbiguous }
