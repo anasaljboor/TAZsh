@@ -64,7 +64,7 @@ func cmdConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 	name := func(hostID string) string { return core.HostPath(c, hostID) }
 
 	in, _ := stdin.(*os.File)
-	prompter := sshx.TermPrompter{In: in, Out: stderr}
+	prompter := termPrompter{in: in, out: stderr}
 	agentSock := os.Getenv("SSH_AUTH_SOCK")
 	if *dryRun {
 		printPlan(stdout, cfg, name, agentSock, prompter.Interactive())
@@ -95,9 +95,25 @@ func cmdConnect(args []string, stdin io.Reader, stdout, stderr io.Writer) error 
 		return fmt.Errorf("connect %s: %w", name(id), err)
 	}
 	defer func() { _ = cl.Close() }()
-	code, err := cl.Run(ctx, remoteCommand(remote), *pty, sshx.IO{
-		Stdin: stdin, Stdout: stdout, Stderr: stderr, Term: in, TermType: os.Getenv("TERM"),
-	})
+	// Like OpenSSH, a shell gets a remote terminal only when the local side is one:
+	// piped input to a shell is then not echoed back with \r\n line endings.
+	command, local := remoteCommand(remote), isTerminal(in)
+	sio := sshx.IO{Stdin: stdin, Stdout: stdout, Stderr: stderr, TermType: os.Getenv("TERM")}
+	usePTY := *pty || (command == "" && local)
+	if usePTY && local {
+		sio.Size = terminalSize(in)
+		restore, err := rawMode(in)
+		if err != nil {
+			return err
+		}
+		defer restore() // also runs while a panic unwinds this goroutine
+		var stopResize func()
+		sio.Resize, stopResize = watchResize(in, restore)
+		defer stopResize()
+	}
+	// shortcut: the stdin copy stays blocked on a terminal read after the session ends (and eats one keystroke);
+	// fine for `tazsh connect`, which exits next.
+	code, err := cl.Run(ctx, command, usePTY, sio)
 	switch {
 	case code == 0 && err == nil:
 		return nil

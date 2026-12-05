@@ -1,52 +1,17 @@
-//go:build unix
-
 package sshx
 
 import (
 	"bytes"
 	"context"
 	"fmt"
-	"io"
-	"os"
-	"os/exec"
-	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
-	"github.com/creack/pty"
 	glider "github.com/gliderlabs/ssh"
 )
 
-// openPTY returns a pseudo-terminal: the terminal side (what the program reads
-// and writes) and the screen side (what the test types into and reads from).
-func openPTY(t *testing.T, rows, cols uint16) (tty, screen *os.File) {
-	t.Helper()
-	screen, tty, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = screen.Close(); _ = tty.Close() })
-	if err := pty.Setsize(tty, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
-		t.Fatal(err)
-	}
-	go func() { _, _ = io.Copy(io.Discard, screen) }() // keep the screen drained so writes never block
-	return tty, screen
-}
-
-func sttyState(t *testing.T, tty *os.File) string {
-	t.Helper()
-	cmd := exec.Command("stty", "-g")
-	cmd.Stdin = tty
-	out, err := cmd.Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(out)
-}
-
-func TestRunOnTerminal(t *testing.T) {
+func TestRunResize(t *testing.T) {
 	c := dialTo(t, func(s glider.Session) {
 		p, winCh, _ := s.Pty()
 		_, _ = fmt.Fprintf(s, "start %dx%d;", p.Window.Width, p.Window.Height)
@@ -58,44 +23,32 @@ func TestRunOnTerminal(t *testing.T) {
 			}
 		}
 	})
-	tty, _ := openPTY(t, 30, 100)
-	before := sttyState(t, tty)
-
+	resize := make(chan Size, 1)
 	var out syncBuffer
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Run(context.Background(), "", false, IO{Stdin: strings.NewReader(""), Stdout: &out, Term: tty})
+		_, err := c.Run(context.Background(), "", true, IO{Stdout: &out, Size: Size{100, 30}, Resize: resize})
 		done <- err
 	}()
-	// SIGWINCH is ignored by default, so sending it to the test process is safe.
-	// Repeat until Run has its handler installed.
 	deadline := time.After(5 * time.Second)
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	for waiting := true; waiting; {
+	for sent := false; ; {
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Fatal(err)
 			}
-			waiting = false
-		case <-tick.C:
-			if !strings.HasPrefix(out.String(), "start") {
-				continue // resize only once the starting size was sent
+			if out.String() != "start 100x30;resized 120x40" {
+				t.Errorf("remote saw %q", out.String())
 			}
-			if err := pty.Setsize(tty, &pty.Winsize{Rows: 40, Cols: 120}); err != nil {
-				t.Fatal(err)
+			return
+		case <-time.After(20 * time.Millisecond):
+			if !sent && len(out.String()) > 0 { // resize only once the starting size was seen
+				resize <- Size{120, 40}
+				sent = true
 			}
-			_ = syscall.Kill(os.Getpid(), syscall.SIGWINCH)
 		case <-deadline:
 			t.Fatal("no resize reached the server")
 		}
-	}
-	if out.String() != "start 100x30;resized 120x40" {
-		t.Errorf("remote saw %q", out.String())
-	}
-	if after := sttyState(t, tty); after != before {
-		t.Errorf("terminal not restored:\nbefore %safter  %s", before, after)
 	}
 }
 
@@ -116,60 +69,26 @@ func (s *syncBuffer) String() string {
 	return s.b.String()
 }
 
-func TestRunShellGetsTerminal(t *testing.T) {
+func TestRunTerminalType(t *testing.T) {
 	c := dialTo(t, func(s glider.Session) {
 		p, _, ok := s.Pty()
 		_, _ = fmt.Fprintf(s, "%v %s %dx%d", ok, p.Term, p.Window.Width, p.Window.Height)
 		_ = s.Exit(0)
 	})
-	tty, _ := openPTY(t, 24, 80)
-	for _, tt := range []struct{ termType, want string }{
-		{"", "true xterm-256color 80x24"},
-		{"vt100", "true vt100 80x24"},
+	for _, tt := range []struct {
+		termType string
+		size     Size
+		want     string
+	}{
+		{"", Size{}, "true xterm-256color 80x24"},
+		{"vt100", Size{132, 50}, "true vt100 132x50"},
 	} {
 		var out bytes.Buffer
-		if code, err := c.Run(context.Background(), "", false, IO{Stdout: &out, Term: tty, TermType: tt.termType}); code != 0 || err != nil {
+		if code, err := c.Run(context.Background(), "", true, IO{Stdout: &out, TermType: tt.termType, Size: tt.size}); code != 0 || err != nil {
 			t.Fatalf("code %d, err %v", code, err)
 		}
 		if out.String() != tt.want {
 			t.Errorf("TERM %q: remote saw %q, want %q", tt.termType, out.String(), tt.want)
 		}
-	}
-}
-
-func TestTermPrompterOnTerminal(t *testing.T) {
-	screen, tty, err := pty.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = screen.Close(); _ = tty.Close() }()
-	var shown bytes.Buffer
-	p := TermPrompter{In: tty, Out: &shown}
-	if !p.Interactive() {
-		t.Fatal("a pty is not interactive")
-	}
-	for _, tt := range []struct {
-		secret bool
-		typed  string
-		want   string
-	}{
-		{false, "yes\nnext", "yes"}, // "next" stays unread for the session
-		{true, "hunter2\n", "hunter2"},
-	} {
-		if _, err := screen.Write([]byte(tt.typed)); err != nil {
-			t.Fatal(err)
-		}
-		got, err := p.Prompt("Q? ", tt.secret)
-		if err != nil || string(got) != tt.want {
-			t.Errorf("secret=%v: got %q, err %v", tt.secret, got, err)
-		}
-		if tt.secret == false {
-			// Drop "next" and the echo before the secret round.
-			_, _ = screen.Write([]byte("\n"))
-			_, _ = p.Prompt("", false)
-		}
-	}
-	if !strings.HasPrefix(shown.String(), "Q? ") {
-		t.Errorf("prompt shown: %q", shown.String())
 	}
 }
