@@ -76,7 +76,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(args) > 1 {
 			err = errUsage
 		} else {
-			err = cmdUI(stdin, stdout)
+			err = cmdUI(stdin, stdout, stderr)
 		}
 	case "connect":
 		err = cmdConnect(args[1:], stdin, stdout, stderr)
