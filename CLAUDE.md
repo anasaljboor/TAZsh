@@ -64,6 +64,8 @@ A task is done only when `make test lint sec` passes. Run `make e2e` for anythin
 - No global state. Pass dependencies explicitly.
 - Use `codegraph_explore` to find symbols, callers and the impact of a change before grepping or reading whole files.
 - If something is unclear, ask. Do not invent product behaviour.
+- Follow `docs/ARCHITECTURE.md`: front ends (CLI, TUI, GUI, mobile) call only the `app/` API; no business logic in front ends or adapters.
+- Local-first: never add an account, telemetry, or a dependency on a TAZsh-run server. Sync stays optional, end-to-end encrypted, over transports the user chooses.
 
 ## Keep going vs. stop and ask
 
