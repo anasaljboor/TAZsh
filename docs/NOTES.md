@@ -89,9 +89,15 @@ Sessions and prompts go through `app/`; `tazsh connect` uses them, and depguard 
 All CLI and TUI tests pass without edits to expected output; `make e2e` and the spec 006 manual check pass.
 
 Still open before `status: done`:
-- the security-audit skill on the session part (spec 007 "Done when"); not run yet, it is a heavy multi-agent audit;
 - a human review of the host-key changes in 4a (`internal/sshx/hostkeys.go`): what is accepted, refused and
   recorded is unchanged, only the error types and the question's shape changed.
+
+Security audit run-3 (quick, scoped to part 4, source-only; report outside the repo): 0 confirmed, 1 needs_validation.
+That one is fixed on `feat/007-sessions`: an address with one colon ("10.0.0.9:2222" on port 22) was recorded in
+known_hosts as `[10.0.0.9]:2222`, trusting the key for another endpoint; `CheckAddress` now allows ':' only in IPv6.
+A stored catalog holding such an address now fails to load until the address is fixed.
+The three run-2 keyboard-interactive leads are fixed. Hardening notes worth a later pass: escape the exit-signal
+name before a GUI shows `SessionClosed` alone; wipe a buffered prompt answer when the session ends at the same time.
 
 Choices made inside the spec:
 - `session.open` returns once connected: prompts on the way are events (or the in-process Prompter), and a
