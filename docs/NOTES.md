@@ -44,3 +44,27 @@ Options:
 Later: an e2e test that compares our parse with OpenSSH's `ssh -G -F <fixture> <alias>` output.
 
 Original question: A, B or C. If A, remove `kevinburke/ssh_config` from the spec's `approved_dependencies` and from CLAUDE.md's stack list.
+
+## 2026-12-05 — spec 007: parts 1 and 2 done, stopped before part 3
+
+Done on stacked branches, `make test lint sec` green on each:
+- `feat/007-proto` (part 1): `proto/tazsh/v1`, generated `gen/go`, `make proto`, `buf lint` in `make lint`, CI drift check.
+  gosec now runs with `-exclude-generated`: protoc-gen-go's output uses `unsafe` by design (G103 x20).
+- `feat/007-app` (part 2): `app/` with every catalog method, the `Call` registry, `*app.Error`; coverage 94%.
+  Small domain changes: `core.AmbiguousError` (candidates as data, same text), `store.ErrInvalid` (same text).
+
+Why I stopped:
+1. **Part 3 rewrites more than ~200 lines of existing code.** About 100 call sites into core/store/importer across
+   `cmd/tazsh` (host, group, identity, flags, main) and `internal/tui` (model, view) move onto `app/`.
+2. **Part 4 touches host-key verification** (prompts and mismatch move behind the session API): needs review either way.
+
+One behaviour difference part 3 would bring, invisible to the current tests:
+- `identity add/edit` print the key-path warnings *before* saving today, so they also appear when the save then fails
+  (e.g. the name is taken). From `app/` the warnings come with a successful change only. Options: accept it (a failed
+  command no longer warns about a key it did not save), or return the warnings on the error too.
+
+Contract choices made inside "names indicative" (say if any should change):
+- Enum values carry their type prefix (`ERROR_CODE_NOT_FOUND`) and a zero `_UNSPECIFIED`, as `buf lint` requires.
+- Refs are plain strings (`host_ref`), not a one-field `Ref` message.
+- `Paths` is an interface (`Database`, `Home`); `Clock` and `Prompter` are left out until something uses them (part 4).
+- Not enforced yet: `buf breaking` in CI (needs main's history in the CI checkout); the rule is written in the protos.
