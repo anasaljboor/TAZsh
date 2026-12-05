@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package tazsh.v1;
+
+option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
+
+// ErrorCode is stable: front ends branch on it. Never renumber.
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_NOT_FOUND = 1;
+  ERROR_CODE_AMBIGUOUS = 2; // see candidates
+  ERROR_CODE_INVALID_ARGUMENT = 3; // see field
+  ERROR_CODE_CONFLICT = 4; // the catalog was saved since base_revision
+  ERROR_CODE_IN_USE = 5; // see dependants
+  ERROR_CODE_NEWER_SCHEMA = 6; // the database was written by a newer TAZsh
+  ERROR_CODE_AUTH_FAILED = 7; // see tried
+  ERROR_CODE_HOST_KEY_MISMATCH = 8; // see host_key_mismatch; never a prompt, never overridable
+  ERROR_CODE_HOST_KEY_UNKNOWN = 9; // unknown key and no one to ask, or the user said no
+  ERROR_CODE_CONNECTION_LOST = 10;
+  ERROR_CODE_UNAVAILABLE = 11; // network: refused, timeout, DNS
+  ERROR_CODE_INTERNAL = 12;
+}
+
+message KnownKey {
+  string file = 1;
+  int32 line = 2;
+  string type = 3;
+  string fingerprint = 4;
+}
+
+message HostKeyMismatch {
+  string host = 1;
+  string type = 2; // the key the server offered
+  string fingerprint = 3;
+  repeated KnownKey known = 4; // what the known_hosts files expect, with file and line
+}
+
+// Error is how every failure crosses the API: a stable code, a message for people, and details.
+// It never carries secrets or key material.
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+  repeated string candidates = 3; // AMBIGUOUS: the paths it could mean
+  string field = 4; // INVALID_ARGUMENT: the request field, e.g. "patch.settings.port"
+  repeated string dependants = 5; // IN_USE: "host acme / prod / db-1", "group acme"
+  repeated string tried = 6; // AUTH_FAILED: methods tried, e.g. "ssh-agent", "key ~/.ssh/id (identity deploy)"
+  HostKeyMismatch host_key_mismatch = 7;
+}

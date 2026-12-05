@@ -2,17 +2,19 @@
 GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
 GOSEC         := go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
-.PHONY: test lint sec e2e run
+.PHONY: test lint sec e2e run proto
 
 test:
 	go test -race ./...
 
 lint:
 	$(GOLANGCI_LINT) run
+	$(BUF) lint
 
 sec:
-	$(GOSEC) -quiet ./...
+	$(GOSEC) -quiet -exclude-generated ./...
 	$(GOVULNCHECK) ./...
 
 COMPOSE := docker compose -f e2e/docker-compose.yml
@@ -27,6 +29,10 @@ e2e:
 	for i in $$(seq 30); do ssh-keyscan -T 2 -p 22220 127.0.0.1 2>/dev/null | grep -q . && exit 0; sleep 1; done; \
 		echo "bastion sshd did not answer within 30s"; $(COMPOSE) down -v; exit 1
 	cd e2e && go test -tags e2e -count=1 -v ./... ; status=$$?; cd .. && $(COMPOSE) down -v; exit $$status
+
+# Generated code is committed; CI fails when this changes it.
+proto:
+	$(BUF) generate --clean
 
 run:
 	go run ./cmd/tazsh

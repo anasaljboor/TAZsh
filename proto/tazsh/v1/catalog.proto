@@ -1,0 +1,141 @@
+syntax = "proto3";
+
+// The TAZsh app API: the messages every front end uses (docs/ARCHITECTURE.md, "The app API").
+// Fields are only ever added. Never renumber or reuse a number: reserve removed ones.
+package tazsh.v1;
+
+import "tazsh/v1/error.proto";
+
+option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
+
+// Env marks a host's environment.
+enum Env {
+  ENV_UNSPECIFIED = 0; // no environment
+  ENV_DEV = 1;
+  ENV_STAGING = 2;
+  ENV_PROD = 3;
+}
+
+// Settings are the inheritable fields of a host or group.
+// A field that is not set means "inherit": from the parent group, then the defaults.
+message Settings {
+  optional string user = 1;
+  optional int32 port = 2;
+  optional string identity_id = 3;
+  optional string jump_host_id = 4; // another host
+  optional Env env = 5;
+}
+
+// Group is a folder of hosts. Groups nest through parent_id.
+message Group {
+  string id = 1;
+  string name = 2;
+  optional string parent_id = 3; // not set: top level
+  Settings settings = 4;
+  string path = 5; // display path, e.g. "acme / prod"; read only
+}
+
+// Host is one machine the user can connect to.
+message Host {
+  string id = 1;
+  string name = 2;
+  string address = 3; // hostname or IP
+  optional string group_id = 4; // not set: top level
+  repeated string tags = 5; // not inherited
+  Settings settings = 6;
+  string path = 7; // display path, e.g. "acme / prod / db-1"; read only
+}
+
+// Identity is a login: an optional username and a reference to a key file. Never key bytes.
+message Identity {
+  string id = 1;
+  string name = 2;
+  optional string username = 3;
+  string key_ref = 4;
+}
+
+// Defaults apply when nothing in a host's chain sets a value.
+message Defaults {
+  string user = 1;
+  int32 port = 2;
+}
+
+// Catalog is every host, group and identity, each list sorted by path (identities by name).
+message Catalog {
+  repeated Host hosts = 1;
+  repeated Group groups = 2;
+  repeated Identity identities = 3;
+  Defaults defaults = 4;
+  int64 revision = 5; // counts saves; edits may name it as their base_revision
+}
+
+// SourceKind says where a resolved value came from.
+enum SourceKind {
+  SOURCE_KIND_UNSPECIFIED = 0;
+  SOURCE_KIND_DEFAULT = 1;
+  SOURCE_KIND_HOST = 2; // set on the host itself
+  SOURCE_KIND_GROUP = 3; // set on group_id
+  SOURCE_KIND_IDENTITY = 4; // the identity's username
+}
+
+message Source {
+  SourceKind kind = 1;
+  string group_id = 2; // SOURCE_KIND_GROUP only
+  string group_path = 3; // SOURCE_KIND_GROUP only
+}
+
+// Sources records where each inherited field of an EffectiveConfig came from.
+message Sources {
+  Source user = 1;
+  Source port = 2;
+  Source identity = 3;
+  Source jump_host = 4;
+  Source env = 5;
+}
+
+// EffectiveConfig is a host's final settings after inheritance.
+message EffectiveConfig {
+  string host_id = 1;
+  string path = 2;
+  string address = 3;
+  string user = 4;
+  int32 port = 5;
+  Identity identity = 6; // not set: no identity applies
+  Env env = 7;
+  repeated EffectiveConfig jump_chain = 8; // outermost jump first
+  Sources sources = 9;
+}
+
+// Resolution is one host's EffectiveConfig, or why it does not resolve.
+message Resolution {
+  string host_id = 1;
+  EffectiveConfig config = 2; // set when error is not
+  Error error = 3;
+}
+
+// catalog.get
+message GetCatalogRequest {}
+
+message GetCatalogResponse {
+  Catalog catalog = 1;
+  repeated Resolution resolutions = 2; // one per host, in catalog order
+}
+
+// host.resolve
+message ResolveHostRequest {
+  string host_ref = 1; // a ref: ID, path ("acme/prod/db-1") or a unique bare name
+}
+
+message ResolveHostResponse {
+  EffectiveConfig config = 1;
+}
+
+// host.lookup, group.lookup, identity.lookup: turn a ref into an ID.
+message LookupRequest {
+  string ref = 1;
+}
+
+message LookupResponse {
+  string id = 1;
+  string path = 2; // the display path; an identity's name
+}
