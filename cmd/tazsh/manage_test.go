@@ -7,7 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 // ok runs a command that must succeed and returns its stdout.
@@ -85,7 +86,7 @@ func TestHostShow(t *testing.T) {
 
 	ok(t, "host", "mv", "db-1", "--top")
 	got := show(t, "db-1")
-	for _, want := range []string{"db-1   (ID)\n", "  env       -\n", "  identity  -\n", "  user      " + defaults(core.Defaults{}).User} {
+	for _, want := range []string{"db-1   (ID)\n", "  env       -\n", "  identity  -\n", "  user      " + osUser()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("after mv --top, lacks %q:\n%s", want, got)
 		}
@@ -209,21 +210,12 @@ func TestAmbiguousName(t *testing.T) {
 	fails(t, 1, "host", "show", "nope")
 }
 
+// A change that loses a race keeps the CLI's wording; app/ tests the race itself.
 func TestConcurrentChange(t *testing.T) {
-	acme(t)
 	var out strings.Builder
-	// Simulate another tazsh saving between this command's load and save.
-	err := change(&out, func(c *core.Catalog) (string, error) {
-		ok(t, "host", "add", "other", "--address", "10.0.0.20")
-		g := core.Group{ID: core.NewID("g"), Name: "Mine"}
-		c.Groups[g.ID] = g
-		return "added group Mine", nil
-	})
-	if err == nil || err.Error() != "catalog changed by another tazsh; run the command again" {
-		t.Errorf("err = %v", err)
-	}
-	if strings.Contains(ok(t, "group", "ls"), "Mine") {
-		t.Error("conflicting change was saved")
+	err := changed(&out, nil, &app.Error{Code: pb.ErrorCode_ERROR_CODE_CONFLICT, Message: "catalog changed since revision 1 (now 2)"}, nil, nil)
+	if err == nil || err.Error() != "catalog changed by another tazsh; run the command again" || out.Len() != 0 {
+		t.Errorf("err = %v, output %q", err, out.String())
 	}
 }
 
@@ -259,4 +251,42 @@ func TestPastedKeyNeverEchoed(t *testing.T) {
 	if strings.Contains(ok(t, "identity", "ls"), "kx") {
 		t.Error("identity with key material was saved")
 	}
+}
+
+// A failed lookup names the flag it came from; an import error names the file. The CLI maps
+// app/'s request fields and messages to these, so a rename in app/ must fail here.
+func TestErrorWording(t *testing.T) {
+	h := home(t)
+	ok(t, "group", "add", "acme")
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"host", "add", "x", "--address", "10.0.0.1", "--identity", "nope"}, `tazsh: --identity: identity "nope": not found`},
+		{[]string{"host", "add", "x", "--address", "10.0.0.1", "--group", "nope"}, `tazsh: --group: group "nope": not found`},
+		{[]string{"host", "add", "x", "--address", "10.0.0.1", "--jump", "nope"}, `tazsh: --jump: host "nope": not found`},
+		{[]string{"host", "edit", "nope", "--port", "22"}, `tazsh: host "nope": not found`},
+		{[]string{"host", "mv", "nope", "acme"}, `tazsh: host "nope": not found`},
+		{[]string{"group", "add", "y", "--parent", "nope"}, `tazsh: --parent: group "nope": not found`},
+		{[]string{"group", "edit", "acme", "--parent", "nope"}, `tazsh: --parent: group "nope": not found`},
+		{[]string{"group", "edit", "acme", "--parent", ""}, `tazsh: --parent: group "": not found`},
+		{[]string{"group", "edit", "acme", "--identity", "nope"}, `tazsh: --identity: identity "nope": not found`},
+		{[]string{"import", "--group", "a/b", fixture}, "tazsh: import " + fixture + ": merge import: "},
+	} {
+		if errOut := fails(t, 1, tt.args...); !strings.HasPrefix(lastLine(errOut), tt.want) {
+			t.Errorf("%q: stderr\n%s\nwant a last line starting %q", tt.args, errOut, tt.want)
+		}
+	}
+	// A database it cannot open is not the file's fault: no "import FILE:".
+	if err := os.WriteFile(filepath.Join(h, "tazsh.db"), []byte("not a database, just text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if errOut := fails(t, 1, "import", fixture); !strings.HasPrefix(lastLine(errOut), "tazsh: open database: ") {
+		t.Errorf("unreadable database: stderr\n%s", errOut)
+	}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	return lines[len(lines)-1]
 }

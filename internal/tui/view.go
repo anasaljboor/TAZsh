@@ -9,7 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
-	"github.com/anasaljboor/tazsh/internal/core"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 const (
@@ -37,7 +37,8 @@ func newStyles(dark bool) styles {
 	}
 }
 
-func (s styles) badge(env core.Env) string {
+func (s styles) badge(e pb.Env) string {
+	env := envName(e)
 	switch env {
 	case "":
 		return ""
@@ -48,7 +49,7 @@ func (s styles) badge(env core.Env) string {
 	case "dev":
 		return s.dev.Render("dev")
 	}
-	return string(env)
+	return env
 }
 
 // View implements tea.Model: the browser, full screen.
@@ -164,18 +165,18 @@ func (m Model) rowLine(r row, isCursor bool, w int) string {
 			marker = "▾ "
 		}
 		text += strings.Repeat("  ", r.depth) + marker + g.Name
-		badge = m.st.badge(core.Env(deref((*string)(g.Settings.Env))))
+		badge = m.st.badge(g.GetSettings().GetEnv())
 	} else {
 		h := m.c.Hosts[r.id]
 		name := h.Name
 		if m.searching {
-			name = core.HostPath(m.c, r.id)
+			name = h.GetPath()
 		}
 		text += strings.Repeat("  ", r.depth) + "  " + name
 		if res := m.res[r.id]; res.err != nil {
 			broken, badge = true, m.st.err.Render("ERROR")
 		} else {
-			badge = m.st.badge(res.cfg.Env)
+			badge = m.st.badge(res.cfg.GetEnv())
 		}
 		if len(h.Tags) > 0 {
 			if withTags := text + "  #" + strings.Join(h.Tags, " #"); lipgloss.Width(withTags) <= w-badgeW-1 {
@@ -204,19 +205,19 @@ func (m Model) detailLines(w int) []string {
 	}
 	h := m.c.Hosts[r.id]
 	where := "top level"
-	if h.GroupID != nil {
-		where = core.GroupPath(m.c, *h.GroupID)
+	if h.GroupId != nil {
+		where = m.c.Groups[*h.GroupId].GetPath()
 	}
-	lines := []string{m.st.title.Render(h.Name) + "  " + m.st.badge(m.res[r.id].cfg.Env), where, ""}
-	rows, err := core.Details(m.c, r.id, m.d)
-	if err != nil {
+	res := m.res[r.id]
+	lines := []string{m.st.title.Render(h.Name) + "  " + m.st.badge(res.cfg.GetEnv()), where, ""}
+	if err := res.err; err != nil {
 		wrapped := lipgloss.NewStyle().Width(w).Render("error: " + err.Error())
 		for _, l := range strings.Split(wrapped, "\n") {
 			lines = append(lines, m.st.err.Render(l))
 		}
 		return lines
 	}
-	for _, d := range rows {
+	for _, d := range Details(res.cfg, h.GetTags()) {
 		lines = append(lines, cut(strings.TrimRight(fmt.Sprintf("%-9s %-16s %s", d.Label, d.Value, d.From), " "), w))
 	}
 	return lines
@@ -224,36 +225,36 @@ func (m Model) detailLines(w int) []string {
 
 func (m Model) groupDetails(id string, w int) []string {
 	g := m.c.Groups[id]
-	lines := []string{m.st.title.Render(g.Name) + "  " + m.st.badge(core.Env(deref((*string)(g.Settings.Env)))), "group " + core.GroupPath(m.c, id), ""}
+	lines := []string{m.st.title.Render(g.Name) + "  " + m.st.badge(g.GetSettings().GetEnv()), "group " + g.GetPath(), ""}
 	add := func(label, value string) {
 		lines = append(lines, cut(fmt.Sprintf("%-9s %s", label, value), w))
 	}
-	s := g.Settings
+	s := g.GetSettings()
 	if s.User != nil {
-		add("user", *s.User)
+		add("user", s.GetUser())
 	}
 	if s.Port != nil {
-		add("port", strconv.Itoa(*s.Port))
+		add("port", strconv.Itoa(int(s.GetPort())))
 	}
-	if s.IdentityID != nil {
-		add("identity", m.c.Identities[*s.IdentityID].Name)
+	if s.IdentityId != nil {
+		add("identity", m.c.Identities[s.GetIdentityId()].GetName())
 	}
 	if s.Env != nil {
-		add("env", string(*s.Env))
+		add("env", envName(s.GetEnv()))
 	}
-	if s.JumpHostID != nil {
-		add("via", core.HostPath(m.c, *s.JumpHostID))
+	if s.JumpHostId != nil {
+		add("via", m.c.Hosts[s.GetJumpHostId()].GetPath())
 	}
 	hosts := 0
 	for _, h := range m.c.Hosts {
-		if deref(h.GroupID) == id {
+		if deref(h.GroupId) == id {
 			hosts++
 		}
 	}
 	add("hosts", strconv.Itoa(hosts))
 	var children []string
 	for _, c := range m.c.Groups {
-		if deref(c.ParentID) == id {
+		if deref(c.ParentId) == id {
 			children = append(children, c.Name)
 		}
 	}

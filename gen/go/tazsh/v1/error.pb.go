@@ -248,6 +248,7 @@ type Error struct {
 	Dependants      []string               `protobuf:"bytes,5,rep,name=dependants,proto3" json:"dependants,omitempty"` // IN_USE: "host acme / prod / db-1", "group acme"
 	Tried           []string               `protobuf:"bytes,6,rep,name=tried,proto3" json:"tried,omitempty"`           // AUTH_FAILED: methods tried, e.g. "ssh-agent", "key ~/.ssh/id (identity deploy)"
 	HostKeyMismatch *HostKeyMismatch       `protobuf:"bytes,7,opt,name=host_key_mismatch,json=hostKeyMismatch,proto3" json:"host_key_mismatch,omitempty"`
+	Warnings        []*Warning             `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"` // what the request raised before it failed, e.g. a key path that does not exist
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
@@ -331,11 +332,18 @@ func (x *Error) GetHostKeyMismatch() *HostKeyMismatch {
 	return nil
 }
 
+func (x *Error) GetWarnings() []*Warning {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
 var File_tazsh_v1_error_proto protoreflect.FileDescriptor
 
 const file_tazsh_v1_error_proto_rawDesc = "" +
 	"\n" +
-	"\x14tazsh/v1/error.proto\x12\btazsh.v1\"h\n" +
+	"\x14tazsh/v1/error.proto\x12\btazsh.v1\x1a\x16tazsh/v1/warning.proto\"h\n" +
 	"\bKnownKey\x12\x12\n" +
 	"\x04file\x18\x01 \x01(\tR\x04file\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x12\n" +
@@ -345,7 +353,7 @@ const file_tazsh_v1_error_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
 	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x12(\n" +
-	"\x05known\x18\x04 \x03(\v2\x12.tazsh.v1.KnownKeyR\x05known\"\xfd\x01\n" +
+	"\x05known\x18\x04 \x03(\v2\x12.tazsh.v1.KnownKeyR\x05known\"\xac\x02\n" +
 	"\x05Error\x12'\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x13.tazsh.v1.ErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1e\n" +
@@ -357,7 +365,8 @@ const file_tazsh_v1_error_proto_rawDesc = "" +
 	"dependants\x18\x05 \x03(\tR\n" +
 	"dependants\x12\x14\n" +
 	"\x05tried\x18\x06 \x03(\tR\x05tried\x12E\n" +
-	"\x11host_key_mismatch\x18\a \x01(\v2\x19.tazsh.v1.HostKeyMismatchR\x0fhostKeyMismatch*\xfd\x02\n" +
+	"\x11host_key_mismatch\x18\a \x01(\v2\x19.tazsh.v1.HostKeyMismatchR\x0fhostKeyMismatch\x12-\n" +
+	"\bwarnings\x18\b \x03(\v2\x11.tazsh.v1.WarningR\bwarnings*\xfd\x02\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ERROR_CODE_NOT_FOUND\x10\x01\x12\x18\n" +
@@ -393,16 +402,18 @@ var file_tazsh_v1_error_proto_goTypes = []any{
 	(*KnownKey)(nil),        // 1: tazsh.v1.KnownKey
 	(*HostKeyMismatch)(nil), // 2: tazsh.v1.HostKeyMismatch
 	(*Error)(nil),           // 3: tazsh.v1.Error
+	(*Warning)(nil),         // 4: tazsh.v1.Warning
 }
 var file_tazsh_v1_error_proto_depIdxs = []int32{
 	1, // 0: tazsh.v1.HostKeyMismatch.known:type_name -> tazsh.v1.KnownKey
 	0, // 1: tazsh.v1.Error.code:type_name -> tazsh.v1.ErrorCode
 	2, // 2: tazsh.v1.Error.host_key_mismatch:type_name -> tazsh.v1.HostKeyMismatch
-	3, // [3:3] is the sub-list for method output_type
-	3, // [3:3] is the sub-list for method input_type
-	3, // [3:3] is the sub-list for extension type_name
-	3, // [3:3] is the sub-list for extension extendee
-	0, // [0:3] is the sub-list for field type_name
+	4, // 3: tazsh.v1.Error.warnings:type_name -> tazsh.v1.Warning
+	4, // [4:4] is the sub-list for method output_type
+	4, // [4:4] is the sub-list for method input_type
+	4, // [4:4] is the sub-list for extension type_name
+	4, // [4:4] is the sub-list for extension extendee
+	0, // [0:4] is the sub-list for field type_name
 }
 
 func init() { file_tazsh_v1_error_proto_init() }
@@ -410,6 +421,7 @@ func file_tazsh_v1_error_proto_init() {
 	if File_tazsh_v1_error_proto != nil {
 		return
 	}
+	file_tazsh_v1_warning_proto_init()
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

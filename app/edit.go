@@ -336,6 +336,7 @@ func (a *App) AddIdentity(ctx context.Context, req *pb.AddIdentityRequest) (*pb.
 	if err := core.CheckKeyRef(p.GetKeyRef()); err != nil {
 		return nil, invalid("identity.key_ref", "%v", err) // the message never holds the value
 	}
+	warnings := a.keyWarnings(p.GetKeyRef())
 	resp, err := a.change(ctx, req.BaseRevision, func(c *core.Catalog) (*pb.ChangeResponse, error) {
 		if err := nameFree(c, p.GetName(), "", "identity.name"); err != nil {
 			return nil, err
@@ -344,11 +345,7 @@ func (a *App) AddIdentity(ctx context.Context, req *pb.AddIdentityRequest) (*pb.
 		c.Identities[i.ID] = i
 		return &pb.ChangeResponse{Id: i.ID, Path: i.Name}, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	resp.Warnings = a.keyWarnings(p.GetKeyRef())
-	return resp, nil
+	return withWarnings(resp, err, warnings)
 }
 
 // EditIdentity changes an identity (identity.edit).
@@ -372,6 +369,10 @@ func (a *App) EditIdentity(ctx context.Context, req *pb.EditIdentityRequest) (*p
 		if err := core.CheckKeyRef(p.GetKeyRef()); err != nil {
 			return nil, invalid("patch.key_ref", "%v", err)
 		}
+	}
+	var warnings []*pb.Warning
+	if p.KeyRef != nil {
+		warnings = a.keyWarnings(p.GetKeyRef())
 	}
 	resp, err := a.change(ctx, req.BaseRevision, func(c *core.Catalog) (*pb.ChangeResponse, error) {
 		id, err := core.LookupIdentity(c, req.GetIdentityRef())
@@ -397,13 +398,7 @@ func (a *App) EditIdentity(ctx context.Context, req *pb.EditIdentityRequest) (*p
 		c.Identities[id] = i
 		return &pb.ChangeResponse{Id: id, Path: i.Name}, nil
 	})
-	if err != nil {
-		return nil, err
-	}
-	if p.KeyRef != nil {
-		resp.Warnings = a.keyWarnings(p.GetKeyRef())
-	}
-	return resp, nil
+	return withWarnings(resp, err, warnings)
 }
 
 // RemoveIdentity removes an identity; IN_USE while a host or group uses it (identity.remove).
@@ -421,6 +416,18 @@ func (a *App) RemoveIdentity(ctx context.Context, req *pb.RemoveIdentityRequest)
 		delete(c.Identities, id)
 		return &pb.ChangeResponse{Id: id, Path: name}, nil
 	})
+}
+
+// withWarnings puts ws on the response, or on the error when the change failed:
+// a warning about a key path is worth showing either way.
+func withWarnings(resp *pb.ChangeResponse, err error, ws []*pb.Warning) (*pb.ChangeResponse, error) {
+	if err != nil {
+		e := *asError(err)
+		e.Warnings = ws
+		return nil, &e
+	}
+	resp.Warnings = ws
+	return resp, nil
 }
 
 // nameFree refuses an identity name another identity (other than self) already uses.
@@ -455,3 +462,9 @@ func (a *App) keyWarnings(key string) []*pb.Warning {
 	}
 	return ws
 }
+
+// CheckTag says why tag is not a valid tag, for front ends that check input as it is typed.
+func CheckTag(tag string) error { return core.CheckTag(tag) } //nolint:wrapcheck // says what is wrong with tag
+
+// CheckKeyRef says why ref cannot be a key reference (e.g. it holds key material). The error never contains ref.
+func CheckKeyRef(ref string) error { return core.CheckKeyRef(ref) } //nolint:wrapcheck // says what is wrong with ref

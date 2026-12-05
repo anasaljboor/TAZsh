@@ -13,7 +13,8 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/exp/teatest/v2"
 
-	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -32,34 +33,53 @@ func ptr[T any](v T) *T { return &v }
 //	    box
 //	  ci-runner  #ci
 //	personal-vps
-func fixture() *core.Catalog {
-	c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
-	for _, g := range []core.Group{
-		{ID: "g_acme", Name: "acme", Settings: core.Settings{Env: ptr(core.Env("prod"))}},
-		{ID: "g_prod", Name: "prod", ParentID: ptr("g_acme"), Settings: core.Settings{IdentityID: ptr("i_deploy"), User: ptr("deploy")}},
-		{ID: "g_staging", Name: "staging", ParentID: ptr("g_acme"), Settings: core.Settings{Env: ptr(core.Env("staging"))}},
-		{ID: "g_homelab", Name: "homelab", Settings: core.Settings{Env: ptr(core.Env("dev"))}},
-		{ID: "g_lab", Name: "lab", ParentID: ptr("g_homelab")},
+func fixture() *catalog {
+	c := emptyCatalog()
+	for _, g := range []*pb.Group{
+		{Id: "g_acme", Name: "acme", Settings: &pb.Settings{Env: pb.Env_ENV_PROD.Enum()}},
+		{Id: "g_prod", Name: "prod", ParentId: ptr("g_acme"), Settings: &pb.Settings{IdentityId: ptr("i_deploy"), User: ptr("deploy")}},
+		{Id: "g_staging", Name: "staging", ParentId: ptr("g_acme"), Settings: &pb.Settings{Env: pb.Env_ENV_STAGING.Enum()}},
+		{Id: "g_homelab", Name: "homelab", Settings: &pb.Settings{Env: pb.Env_ENV_DEV.Enum()}},
+		{Id: "g_lab", Name: "lab", ParentId: ptr("g_homelab")},
 	} {
-		c.Groups[g.ID] = g
+		c.Groups[g.Id] = g
 	}
-	for _, h := range []core.Host{
-		{ID: "h_bastion", Name: "bastion", Address: "10.0.0.1", GroupID: ptr("g_prod")},
-		{ID: "h_db", Name: "db-1", Address: "10.0.0.5", GroupID: ptr("g_prod"), Tags: []string{"db", "eu"},
-			Settings: core.Settings{JumpHostID: ptr("h_bastion")}},
-		{ID: "h_web", Name: "web", Address: "web.example.test", GroupID: ptr("g_staging"), Tags: []string{"eu"}},
-		{ID: "h_box", Name: "box", Address: "192.0.2.7", GroupID: ptr("g_lab")},
-		{ID: "h_ci", Name: "ci-runner", Address: "192.0.2.8", GroupID: ptr("g_homelab"), Tags: []string{"ci"}},
-		{ID: "h_gw", Name: "gateway", Address: "203.0.113.1", GroupID: ptr("g_acme"), Tags: []string{"edge"}},
-		{ID: "h_vps", Name: "personal-vps", Address: "vps.example.test", Settings: core.Settings{Port: ptr(2222)}},
+	for _, h := range []*pb.Host{
+		{Id: "h_bastion", Name: "bastion", Address: "10.0.0.1", GroupId: ptr("g_prod")},
+		{Id: "h_db", Name: "db-1", Address: "10.0.0.5", GroupId: ptr("g_prod"), Tags: []string{"db", "eu"},
+			Settings: &pb.Settings{JumpHostId: ptr("h_bastion")}},
+		{Id: "h_web", Name: "web", Address: "web.example.test", GroupId: ptr("g_staging"), Tags: []string{"eu"}},
+		{Id: "h_box", Name: "box", Address: "192.0.2.7", GroupId: ptr("g_lab")},
+		{Id: "h_ci", Name: "ci-runner", Address: "192.0.2.8", GroupId: ptr("g_homelab"), Tags: []string{"ci"}},
+		{Id: "h_gw", Name: "gateway", Address: "203.0.113.1", GroupId: ptr("g_acme"), Tags: []string{"edge"}},
+		{Id: "h_vps", Name: "personal-vps", Address: "vps.example.test", Settings: &pb.Settings{Port: ptr(int32(2222))}},
 	} {
-		c.Hosts[h.ID] = h
+		c.Hosts[h.Id] = h
 	}
-	c.Identities["i_deploy"] = core.Identity{ID: "i_deploy", Name: "deploy-key", KeyRef: "/fake/keys/deploy"}
+	c.Identities["i_deploy"] = &pb.Identity{Id: "i_deploy", Name: "deploy-key", KeyRef: "/fake/keys/deploy"}
 	return c
 }
 
-var testDefaults = core.Defaults{User: "me", Port: 22}
+func emptyCatalog() *catalog {
+	return &catalog{Hosts: map[string]*pb.Host{}, Groups: map[string]*pb.Group{}, Identities: map[string]*pb.Identity{}}
+}
+
+// load is what catalog.get would answer for c: the app resolves it.
+func (c *catalog) load() (*pb.GetCatalogResponse, error) {
+	out := &pb.Catalog{Defaults: &pb.Defaults{User: "me", Port: 22}}
+	for _, h := range c.Hosts {
+		out.Hosts = append(out.Hosts, h)
+	}
+	for _, g := range c.Groups {
+		out.Groups = append(out.Groups, g)
+	}
+	for _, i := range c.Identities {
+		out.Identities = append(out.Identities, i)
+	}
+	return app.ResolveCatalog(out), nil
+}
+
+func failingLoad() (*pb.GetCatalogResponse, error) { return nil, io.ErrUnexpectedEOF }
 
 // fakeConn records Connect calls. Its command runs during, then ends the session
 // with code and errLine, as the real one reports `tazsh connect`.
@@ -81,12 +101,12 @@ func (f *fakeConn) Connect(hostID string) tea.Cmd {
 }
 
 // newModel builds a sized model; conn nil means a fakeConn nobody looks at.
-func newModel(t *testing.T, c *core.Catalog, conn Connector, w, h int) Model {
+func newModel(t *testing.T, c *catalog, conn Connector, w, h int) Model {
 	t.Helper()
 	if conn == nil {
 		conn = &fakeConn{}
 	}
-	m, err := New(func() (*core.Catalog, core.Defaults, error) { return c, testDefaults, nil }, conn)
+	m, err := New(c.load, conn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -340,7 +360,7 @@ func TestSessionResult(t *testing.T) {
 func TestSessionReloadsCatalog(t *testing.T) {
 	c := fixture()
 	conn := &fakeConn{code: 3, during: func() {
-		c.Hosts["h_new"] = core.Host{ID: "h_new", Name: "new", Address: "192.0.2.9"}
+		c.Hosts["h_new"] = &pb.Host{Id: "h_new", Name: "new", Address: "192.0.2.9"}
 	}}
 	m := press(moveTo(t, newModel(t, c, conn, 120, 30), "g_prod"), "right") // db-1 sits in a closed group
 	m = session(t, m, "h_db")
@@ -362,7 +382,7 @@ func TestSessionReloadsCatalog(t *testing.T) {
 func TestSessionReloadFails(t *testing.T) {
 	conn := &fakeConn{}
 	m := newModel(t, fixture(), conn, 120, 30)
-	m.load = func() (*core.Catalog, core.Defaults, error) { return nil, core.Defaults{}, io.ErrUnexpectedEOF }
+	m.load = failingLoad
 	if m = session(t, m, "h_vps"); !m.statusErr || !strings.Contains(m.status, "reload") {
 		t.Errorf("status %q", m.status)
 	}
@@ -370,7 +390,7 @@ func TestSessionReloadFails(t *testing.T) {
 
 func TestUnresolvableHost(t *testing.T) {
 	c := fixture()
-	c.Hosts["h_loop"] = core.Host{ID: "h_loop", Name: "loop", Address: "x", Settings: core.Settings{JumpHostID: ptr("h_loop")}}
+	c.Hosts["h_loop"] = &pb.Host{Id: "h_loop", Name: "loop", Address: "x", Settings: &pb.Settings{JumpHostId: ptr("h_loop")}}
 	conn := &fakeConn{}
 	m := moveTo(t, newModel(t, c, conn, 120, 30), "h_loop")
 	view := plain(m.render())
@@ -384,7 +404,7 @@ func TestUnresolvableHost(t *testing.T) {
 }
 
 func TestEmptyCatalog(t *testing.T) {
-	c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
+	c := emptyCatalog()
 	m := newModel(t, c, nil, 80, 24)
 	view := m.render()
 	for _, want := range []string{"tazsh host add NAME --address ADDR", "tazsh import FILE", "0 hosts"} {
@@ -398,13 +418,13 @@ func TestEmptyCatalog(t *testing.T) {
 func TestReloadKey(t *testing.T) {
 	c := fixture()
 	m := newModel(t, c, nil, 120, 30)
-	c.Hosts["h_new"] = core.Host{ID: "h_new", Name: "new", Address: "192.0.2.9"}
+	c.Hosts["h_new"] = &pb.Host{Id: "h_new", Name: "new", Address: "192.0.2.9"}
 	m = press(m, "r")
 	if m.find(hostRow, "h_new") < 0 || m.status != "catalog reloaded" {
 		t.Errorf("reload: status %q", m.status)
 	}
 	failing := m
-	failing.load = func() (*core.Catalog, core.Defaults, error) { return nil, core.Defaults{}, io.ErrUnexpectedEOF }
+	failing.load = failingLoad
 	if failing = press(failing, "r"); !failing.statusErr {
 		t.Errorf("failed reload: status %q", failing.status)
 	}
@@ -484,7 +504,7 @@ func TestReloadInSearchKeepsCursor(t *testing.T) {
 	if cursorID(m) != "h_db" {
 		t.Fatalf("cursor on %s", cursorID(m))
 	}
-	c.Hosts["h_new"] = core.Host{ID: "h_new", Name: "aaa", Address: "192.0.2.9", GroupID: ptr("g_acme")}
+	c.Hosts["h_new"] = &pb.Host{Id: "h_new", Name: "aaa", Address: "192.0.2.9", GroupId: ptr("g_acme")}
 	if err := m.reload(); err != nil {
 		t.Fatal(err)
 	}

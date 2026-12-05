@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
@@ -443,5 +445,39 @@ func TestI32(t *testing.T) {
 		if got := i32(n); got != want {
 			t.Errorf("i32(%d) = %d, want %d", n, got, want)
 		}
+	}
+}
+
+// ResolveCatalog on what catalog.get returned gives catalog.get's answer again,
+// and resolves catalogs the store would refuse.
+func TestResolveCatalog(t *testing.T) {
+	a := newApp(t, t.TempDir())
+	seed(t, a)
+	got := must(a.GetCatalog(ctx, &pb.GetCatalogRequest{}))(t)
+	if again := ResolveCatalog(got.GetCatalog()); !proto.Equal(again, got) {
+		t.Errorf("ResolveCatalog(catalog.get) differs:\n%v\n%v", again, got)
+	}
+	loop := ResolveCatalog(&pb.Catalog{Hosts: []*pb.Host{
+		{Id: "h_loop", Name: "loop", Address: "10.0.0.1", Settings: &pb.Settings{JumpHostId: ptr("h_loop")}},
+		{Id: "h_bare", Name: "bare", Address: "10.0.0.2"}, // no settings at all
+	}})
+	if r := loop.GetResolutions(); len(r) != 2 || r[1].GetError() == nil || r[0].GetConfig().GetPath() != "bare" {
+		t.Errorf("resolutions %v", r)
+	}
+}
+
+func TestWarningsOnFailure(t *testing.T) {
+	a := newApp(t, t.TempDir())
+	seed(t, a)
+	_, err := a.AddIdentity(ctx, &pb.AddIdentityRequest{Identity: &pb.IdentityPatch{Name: ptr("deploy"), KeyRef: ptr("/fake/k.pub")}})
+	if e, _ := err.(*Error); e == nil || len(e.Warnings) != 2 || len(e.Proto().GetWarnings()) != 2 { //nolint:errorlint // see code()
+		t.Errorf("name taken: %v", err)
+	}
+	_, err = a.EditIdentity(ctx, &pb.EditIdentityRequest{IdentityRef: "nope", Patch: &pb.IdentityPatch{KeyRef: ptr("/fake/k")}})
+	if e, _ := err.(*Error); e == nil || e.Code != pb.ErrorCode_ERROR_CODE_NOT_FOUND || len(e.Warnings) != 1 { //nolint:errorlint // see code()
+		t.Errorf("unknown identity: %v", err)
+	}
+	if h := must(a.ResolveHost(ctx, &pb.ResolveHostRequest{HostRef: "acme/prod/db-1"}))(t).GetHost(); h.GetPath() != "acme / prod / db-1" || len(h.GetTags()) != 2 {
+		t.Errorf("resolve: host %v", h)
 	}
 }

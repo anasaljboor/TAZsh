@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"os/user"
@@ -15,9 +14,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/anasaljboor/tazsh/internal/core"
-	"github.com/anasaljboor/tazsh/internal/importer"
-	"github.com/anasaljboor/tazsh/internal/store"
+	"github.com/anasaljboor/tazsh/app"
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -65,18 +63,23 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		args = []string{"ui"}
 	}
-	var err error
+	a, err := app.New(app.Options{Paths: app.OSPaths{}, DefaultUser: osUser(), AgentSocket: os.Getenv("SSH_AUTH_SOCK")})
+	if err != nil {
+		fmt.Fprintln(stderr, "tazsh:", err)
+		return 1
+	}
+	defer func() { _ = a.Close() }()
 	switch args[0] {
 	case "version":
 		fmt.Fprintln(stdout, "tazsh", version)
 		return 0
 	case "import":
-		err = cmdImport(args[1:], stdin, stdout, stderr)
+		err = cmdImport(a, args[1:], stdin, stdout, stderr)
 	case "ui":
 		if len(args) > 1 {
 			err = errUsage
 		} else {
-			err = cmdUI(stdin, stdout, stderr)
+			err = cmdUI(a, stdin, stdout, stderr)
 		}
 	case "connect":
 		err = cmdConnect(args[1:], stdin, stdout, stderr)
@@ -84,14 +87,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if len(args) > 1 {
 			err = errUsage
 		} else {
-			err = cmdLs(stdout)
+			err = cmdLs(a, stdout)
 		}
 	case "group":
-		err = cmdGroup(args[1:], stdout)
+		err = cmdGroup(a, args[1:], stdout)
 	case "host":
-		err = cmdHost(args[1:], stdout)
+		err = cmdHost(a, args[1:], stdout)
 	case "identity":
-		err = cmdIdentity(args[1:], stdout, stderr)
+		err = cmdIdentity(a, args[1:], stdout, stderr)
 	default:
 		err = errUsage
 	}
@@ -115,7 +118,19 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+// osUser is the login name the defaults fall back to.
+func osUser() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return os.Getenv("USER")
+}
+
+// maxImport bounds what import reads: the whole file crosses the app API as bytes.
+// shortcut: 16 MiB is far above any real ssh config; stream it if one ever comes close.
+const maxImport = 16 << 20
+
+func cmdImport(a *app.App, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := newFlags("import")
 	group := fs.String("group", "Imported", "target top-level group")
 	update := fs.Bool("update", false, "overwrite changed hosts instead of skipping them")
@@ -135,43 +150,54 @@ func cmdImport(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		defer func() { _ = f.Close() }()
 		in = f
 	}
-	res, err := importer.ImportSSHConfig(in, *group)
-	if err != nil {
+	data, err := io.ReadAll(io.LimitReader(in, maxImport+1))
+	switch {
+	case err != nil:
 		return fmt.Errorf("import %s: %w", file, err)
+	case len(data) > maxImport:
+		return fmt.Errorf("import %s: larger than %d MiB", file, maxImport>>20)
 	}
-	fmt.Fprintf(stdout, "%s found in %s%s\n", plural(len(res.Hosts), "host"), file, warnCount(len(res.Warnings)))
-	for _, w := range res.Warnings {
-		fmt.Fprintf(stderr, "%s:%d: %s\n", file, w.Line, w.Msg)
+	rep, err := a.Import(context.Background(), &pb.ImportRequest{Config: data, Group: *group, Update: *update, DryRun: *dryRun})
+	if err != nil {
+		return importError(file, err)
 	}
-	if len(res.Hosts) == 0 && !*dryRun { // before load: an empty import must not create the database
+	var lines, merge []*pb.Warning
+	for _, w := range rep.GetWarnings() {
+		if w.GetCode() == pb.WarningCode_WARNING_CODE_IMPORT_LINE {
+			lines = append(lines, w)
+		} else {
+			merge = append(merge, w)
+		}
+	}
+	fmt.Fprintf(stdout, "%s found in %s%s\n", plural(int(rep.GetHostsFound()), "host"), file, warnCount(len(lines)))
+	for _, w := range lines {
+		fmt.Fprintf(stderr, "%s:%d: %s\n", file, w.GetLine(), w.GetMessage())
+	}
+	if rep.GetHostsFound() == 0 && !*dryRun {
 		fmt.Fprintln(stdout, "nothing to import")
 		return nil
 	}
-
-	ctx := context.Background()
-	s, base, d, rev, err := load(ctx, *dryRun)
-	if err != nil {
-		return err
-	}
-	if s != nil {
-		defer func() { _ = s.Close() }()
-	}
-	merged, rep, err := core.MergeImport(base, res.Groups, res.Hosts, res.Identities, core.MergeOptions{GroupName: *group, Update: *update})
-	if err != nil {
-		return fmt.Errorf("import %s: %w", file, err)
-	}
-	printReport(stdout, rep)
+	printReport(stdout, rep, merge)
 	if *dryRun {
 		fmt.Fprintln(stdout, "dry run: nothing saved")
-		return nil
-	}
-	if _, err := s.Save(ctx, merged, d, rev); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			return fmt.Errorf("the catalog changed while importing; run the import again: %w", err)
-		}
-		return fmt.Errorf("import %s: %w", file, err)
 	}
 	return nil
+}
+
+// importError words an import failure as the CLI always has: the file names the
+// failure, except when the database itself could not be read.
+func importError(file string, err error) error {
+	var e *app.Error
+	if !errors.As(err, &e) {
+		return fmt.Errorf("import %s: %w", file, err)
+	}
+	switch {
+	case e.Code == pb.ErrorCode_ERROR_CODE_CONFLICT:
+		return fmt.Errorf("the catalog changed while importing; run the import again: %w", err)
+	case e.Code == pb.ErrorCode_ERROR_CODE_NEWER_SCHEMA, strings.HasSuffix(strings.SplitN(e.Message, ":", 2)[0], " database"):
+		return err // "open database: ...", "read database: ..."
+	}
+	return fmt.Errorf("import %s: %w", file, err)
 }
 
 func warnCount(n int) string {
@@ -181,171 +207,121 @@ func warnCount(n int) string {
 	return " (" + plural(n, "warning") + ")"
 }
 
-func cmdLs(stdout io.Writer) error {
-	s, c, d, _, err := load(context.Background(), true)
+func cmdLs(a *app.App, stdout io.Writer) error {
+	resp, err := a.GetCatalog(context.Background(), &pb.GetCatalogRequest{})
 	if err != nil {
 		return err
 	}
-	if s == nil {
+	c := resp.GetCatalog()
+	if len(c.GetHosts())+len(c.GetGroups()) == 0 && c.GetRevision() == 0 {
 		fmt.Fprintln(stdout, "no hosts yet; run: tazsh import FILE")
 		return nil
 	}
-	defer func() { _ = s.Close() }()
-	printTree(stdout, c, d)
+	printTree(stdout, resp)
 	return nil
 }
 
-// change loads the catalog, lets edit change it, and saves it against the
-// revision it was loaded at; then it prints edit's one-line summary.
-// Save validates, so edit only checks what it can explain better itself.
-func change(stdout io.Writer, edit func(c *core.Catalog) (string, error)) error {
-	ctx := context.Background()
-	s, c, d, rev, err := load(ctx, false)
-	if err != nil {
+// changed prints line(resp) for a change that went through. A failed change keeps the
+// CLI's wording: a lost race says so, and a failed lookup names its flag (fields maps
+// request fields to flags, e.g. "host.settings.identity_ref" to "--identity").
+func changed(stdout io.Writer, resp *pb.ChangeResponse, err error, fields map[string]string, line func(*pb.ChangeResponse) string) error {
+	var e *app.Error
+	switch {
+	case err == nil:
+		fmt.Fprintln(stdout, line(resp))
+		return nil
+	case !errors.As(err, &e):
 		return err
-	}
-	defer func() { _ = s.Close() }()
-	msg, err := edit(c)
-	if err != nil {
-		return err
-	}
-	if _, err := s.Save(ctx, c, d, rev); err != nil {
-		if errors.Is(err, store.ErrConflict) {
-			return errors.New("catalog changed by another tazsh; run the command again")
+	case e.Code == pb.ErrorCode_ERROR_CODE_CONFLICT:
+		return errors.New("catalog changed by another tazsh; run the command again")
+	case e.Code == pb.ErrorCode_ERROR_CODE_NOT_FOUND, e.Code == pb.ErrorCode_ERROR_CODE_AMBIGUOUS:
+		if flag, ok := fields[e.Field]; ok {
+			return fmt.Errorf("%s: %w", flag, err)
 		}
-		return fmt.Errorf("save: %w", err)
 	}
-	fmt.Fprintln(stdout, msg)
-	return nil
+	return err
 }
 
-// view loads the catalog for a read-only command; no database yet means an empty catalog.
-func view() (*core.Catalog, core.Defaults, error) {
-	s, c, d, _, err := load(context.Background(), true)
-	if s != nil {
-		_ = s.Close()
-	}
-	return c, d, err
-}
-
-// load opens the store and reads the catalog. With readOnly and no database
-// yet, it returns a nil store and an empty catalog instead of creating one.
-func load(ctx context.Context, readOnly bool) (*store.Store, *core.Catalog, core.Defaults, store.Revision, error) {
-	path, err := store.DefaultPath()
-	if err != nil {
-		return nil, nil, core.Defaults{}, 0, fmt.Errorf("find database: %w", err)
-	}
-	empty := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
-	if _, err := os.Stat(path); readOnly && errors.Is(err, os.ErrNotExist) {
-		return nil, empty, defaults(core.Defaults{}), 0, nil
-	}
-	s, err := store.Open(path)
-	if err != nil {
-		return nil, nil, core.Defaults{}, 0, fmt.Errorf("open database: %w", err)
-	}
-	c, d, rev, err := s.Load(ctx)
-	if err != nil {
-		_ = s.Close()
-		return nil, nil, core.Defaults{}, 0, fmt.Errorf("read database: %w", err)
-	}
-	return s, c, defaults(d), rev, nil
-}
-
-// defaults fills in the current OS user and port 22 unless defaults were stored.
-func defaults(d core.Defaults) core.Defaults {
-	if d != (core.Defaults{}) {
-		return d
-	}
-	name := os.Getenv("USER")
-	if u, err := user.Current(); err == nil {
-		name = u.Username
-	}
-	return core.Defaults{User: name, Port: 22}
-}
-
-func printReport(w io.Writer, r core.MergeReport) {
+func printReport(w io.Writer, r *pb.ImportReport, warnings []*pb.Warning) {
 	for _, line := range []struct {
 		label string
 		items []string
 	}{
-		{"added", r.Added},
-		{"updated", r.Updated},
-		{"unchanged", r.Unchanged},
-		{"skipped, changed in the file (use --update to overwrite)", r.Skipped},
-		{"identities added", r.IdentitiesAdded},
-		{"identities reused", r.IdentitiesReused},
+		{"added", r.GetAdded()},
+		{"updated", r.GetUpdated()},
+		{"unchanged", r.GetUnchanged()},
+		{"skipped, changed in the file (use --update to overwrite)", r.GetSkipped()},
+		{"identities added", r.GetIdentitiesAdded()},
+		{"identities reused", r.GetIdentitiesReused()},
 	} {
 		if len(line.items) > 0 {
 			fmt.Fprintf(w, "%s (%d): %s\n", line.label, len(line.items), strings.Join(line.items, ", "))
 		}
 	}
-	for _, host := range slices.Sorted(maps.Keys(r.TagsAdded)) {
-		fmt.Fprintf(w, "+tags %s: #%s\n", host, strings.Join(r.TagsAdded[host], " #"))
+	for _, t := range r.GetTagsAdded() {
+		fmt.Fprintf(w, "+tags %s: #%s\n", t.GetHost(), strings.Join(t.GetTags(), " #"))
 	}
-	for _, msg := range r.Warnings {
-		fmt.Fprintln(w, "warning:", msg)
+	for _, msg := range warnings {
+		fmt.Fprintln(w, "warning:", msg.GetMessage())
 	}
 }
 
 // printTree prints groups as a tree, hosts first within each level, both sorted by name.
-func printTree(w io.Writer, c *core.Catalog, d core.Defaults) {
-	groups := map[string][]core.Group{} // parent ID ("" = top level) -> children
-	for _, g := range c.Groups {
-		parent := ""
-		if g.ParentID != nil {
-			parent = *g.ParentID
-		}
-		groups[parent] = append(groups[parent], g)
+func printTree(w io.Writer, resp *pb.GetCatalogResponse) {
+	c := resp.GetCatalog()
+	res := map[string]*pb.Resolution{}
+	for _, r := range resp.GetResolutions() {
+		res[r.GetHostId()] = r
 	}
-	hosts := map[string][]core.Host{} // group ID ("" = none) -> hosts
-	for _, h := range c.Hosts {
-		gid := ""
-		if h.GroupID != nil {
-			gid = *h.GroupID
-		}
-		hosts[gid] = append(hosts[gid], h)
+	groups := map[string][]*pb.Group{} // parent ID ("" = top level) -> children
+	for _, g := range c.GetGroups() {
+		groups[g.GetParentId()] = append(groups[g.GetParentId()], g)
+	}
+	hosts := map[string][]*pb.Host{} // group ID ("" = none) -> hosts
+	for _, h := range c.GetHosts() {
+		hosts[h.GetGroupId()] = append(hosts[h.GetGroupId()], h)
 	}
 
 	var walk func(parent string, indent string)
 	walk = func(parent, indent string) {
 		hs := hosts[parent]
-		slices.SortFunc(hs, func(a, b core.Host) int { return strings.Compare(a.Name, b.Name) })
+		slices.SortFunc(hs, func(a, b *pb.Host) int { return strings.Compare(a.GetName(), b.GetName()) })
 		for _, h := range hs {
-			fmt.Fprintln(w, indent+hostLine(c, h, d))
+			fmt.Fprintln(w, indent+hostLine(h, res[h.GetId()]))
 		}
 		gs := groups[parent]
-		slices.SortFunc(gs, func(a, b core.Group) int { return strings.Compare(a.Name, b.Name) })
+		slices.SortFunc(gs, func(a, b *pb.Group) int { return strings.Compare(a.GetName(), b.GetName()) })
 		for _, g := range gs {
-			fmt.Fprintf(w, "%s%s/\n", indent, g.Name)
-			walk(g.ID, indent+"  ") // Load validates the catalog, so groups have no cycles
+			fmt.Fprintf(w, "%s%s/\n", indent, g.GetName())
+			walk(g.GetId(), indent+"  ") // the store validates the catalog, so groups have no cycles
 		}
 	}
 	walk("", "")
 }
 
 // hostLine is `name  user@address:port  [env]  via jump1 > jump2  #tag #tag`.
-func hostLine(c *core.Catalog, h core.Host, d core.Defaults) string {
-	cfg, err := core.Resolve(c, h.ID, d)
-	if err != nil {
-		return h.Name + "  error: " + err.Error()
+func hostLine(h *pb.Host, r *pb.Resolution) string {
+	if r.GetError() != nil {
+		return h.GetName() + "  error: " + r.GetError().GetMessage()
 	}
-	parts := []string{h.Name, cfg.User + "@" + net.JoinHostPort(cfg.Address, strconv.Itoa(cfg.Port))}
-	switch cfg.Env {
-	case "":
-	case "prod":
+	cfg := r.GetConfig()
+	parts := []string{h.GetName(), cfg.GetUser() + "@" + net.JoinHostPort(cfg.GetAddress(), strconv.Itoa(int(cfg.GetPort())))}
+	switch cfg.GetEnv() {
+	case pb.Env_ENV_UNSPECIFIED:
+	case pb.Env_ENV_PROD:
 		parts = append(parts, "[PROD]") // uppercase so it stands out without colour
 	default:
-		parts = append(parts, "["+string(cfg.Env)+"]")
+		parts = append(parts, "["+strings.ToLower(strings.TrimPrefix(cfg.GetEnv().String(), "ENV_"))+"]")
 	}
-	if len(cfg.JumpChain) > 0 {
+	if jumps := cfg.GetJumpChain(); len(jumps) > 0 {
 		var via []string
-		for _, j := range cfg.JumpChain {
-			via = append(via, core.HostPath(c, j.HostID))
+		for _, j := range jumps {
+			via = append(via, j.GetPath())
 		}
 		parts = append(parts, "via "+strings.Join(via, " > "))
 	}
-	if len(h.Tags) > 0 {
-		parts = append(parts, "#"+strings.Join(h.Tags, " #"))
+	if len(h.GetTags()) > 0 {
+		parts = append(parts, "#"+strings.Join(h.GetTags(), " #"))
 	}
 	return strings.Join(parts, "  ")
 }

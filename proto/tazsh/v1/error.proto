@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tazsh.v1;
 
+import "tazsh/v1/warning.proto";
+
 option go_package = "github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1";
 
 // ErrorCode is stable: front ends branch on it. Never renumber.
@@ -45,4 +47,5 @@ message Error {
   repeated string dependants = 5; // IN_USE: "host acme / prod / db-1", "group acme"
   repeated string tried = 6; // AUTH_FAILED: methods tried, e.g. "ssh-agent", "key ~/.ssh/id (identity deploy)"
   HostKeyMismatch host_key_mismatch = 7;
+  repeated Warning warnings = 8; // what the request raised before it failed, e.g. a key path that does not exist
 }

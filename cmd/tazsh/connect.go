@@ -215,3 +215,34 @@ func printPlan(w io.Writer, cfg core.EffectiveConfig, name func(string) string, 
 		fmt.Fprintf(w, "  %s: %s\n", name(h.HostID), strings.Join(auth, ", then "))
 	}
 }
+
+// view reads the catalog for connect; no database yet means an empty catalog.
+// ponytail: connect still reads the store and core itself; spec 007 part 4 moves it onto the app's session API.
+func view() (*core.Catalog, core.Defaults, error) {
+	path, err := store.DefaultPath()
+	if err != nil {
+		return nil, core.Defaults{}, fmt.Errorf("find database: %w", err)
+	}
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		c := &core.Catalog{Hosts: map[string]core.Host{}, Groups: map[string]core.Group{}, Identities: map[string]core.Identity{}}
+		return c, defaults(core.Defaults{}), nil
+	}
+	s, err := store.Open(path)
+	if err != nil {
+		return nil, core.Defaults{}, fmt.Errorf("open database: %w", err)
+	}
+	defer func() { _ = s.Close() }()
+	c, d, _, err := s.Load(context.Background())
+	if err != nil {
+		return nil, core.Defaults{}, fmt.Errorf("read database: %w", err)
+	}
+	return c, defaults(d), nil
+}
+
+// defaults fills in the current OS user and port 22 unless defaults were stored.
+func defaults(d core.Defaults) core.Defaults {
+	if d != (core.Defaults{}) {
+		return d
+	}
+	return core.Defaults{User: osUser(), Port: 22}
+}

@@ -280,7 +280,7 @@ var File_tazsh_v1_import_proto protoreflect.FileDescriptor
 
 const file_tazsh_v1_import_proto_rawDesc = "" +
 	"\n" +
-	"\x15tazsh/v1/import.proto\x12\btazsh.v1\x1a\x13tazsh/v1/edit.proto\"\xaa\x01\n" +
+	"\x15tazsh/v1/import.proto\x12\btazsh.v1\x1a\x16tazsh/v1/warning.proto\"\xaa\x01\n" +
 	"\rImportRequest\x12\x16\n" +
 	"\x06config\x18\x01 \x01(\fR\x06config\x12\x14\n" +
 	"\x05group\x18\x02 \x01(\tR\x05group\x12\x16\n" +
@@ -341,7 +341,7 @@ func file_tazsh_v1_import_proto_init() {
 	if File_tazsh_v1_import_proto != nil {
 		return
 	}
-	file_tazsh_v1_edit_proto_init()
+	file_tazsh_v1_warning_proto_init()
 	file_tazsh_v1_import_proto_msgTypes[0].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

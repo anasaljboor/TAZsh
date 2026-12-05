@@ -128,6 +128,7 @@ message ResolveHostRequest {
 
 message ResolveHostResponse {
   EffectiveConfig config = 1;
+  Host host = 2; // the host itself, e.g. for its tags
 }
 
 // host.lookup, group.lookup, identity.lookup: turn a ref into an ID.
