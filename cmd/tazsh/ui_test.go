@@ -1,12 +1,10 @@
 package main
 
 import (
-	"io"
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/anasaljboor/tazsh/internal/tui"
 )
@@ -29,16 +27,14 @@ func TestUIDetailsMatchHostShow(t *testing.T) {
 	ok(t, "host", "add", "db-1", "--address", "10.0.0.5", "--group", "acme/prod", "--tag", "db", "--tag", "eu")
 	show := strings.Split(strings.TrimSpace(ok(t, "host", "show", "db-1")), "\n")[1:] // after the header
 
-	m, err := tui.New(view, nil, lipgloss.NewRenderer(io.Discard))
+	m, err := tui.New(view, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var next tea.Model = m
 	next, _ = next.Update(tea.WindowSizeMsg{Width: 120, Height: 30})
-	for _, k := range []tea.KeyMsg{{Type: tea.KeyRunes, Runes: []rune("/")}, {Type: tea.KeyRunes, Runes: []rune("db-1")}} {
-		next, _ = next.Update(k)
-	}
-	screen := next.View()
+	next, _ = next.Update(tea.KeyPressMsg{Text: "/db-1"}) // search for it, which selects it
+	screen := next.View().Content
 	for _, line := range show {
 		if !strings.Contains(screen, strings.TrimSpace(line)) {
 			t.Errorf("details lack the host show line %q:\n%s", line, screen)

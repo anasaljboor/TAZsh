@@ -6,7 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -20,19 +21,19 @@ type styles struct {
 	title, cursor, dim, err, prod, staging, dev lipgloss.Style
 }
 
-// newStyles uses adaptive colours, so badges read on light and dark terminals.
-// Without colour (NO_COLOR, or a terminal without it) the renderer drops all
-// styling and the badges stay as text: PROD is still there to see.
-func newStyles(r *lipgloss.Renderer) styles {
+// newStyles picks colours that read on a dark or a light background. Without
+// colour (NO_COLOR, or a terminal without it) bubbletea drops the colours and
+// the badges stay as text: PROD is still there to see.
+func newStyles(dark bool) styles {
+	c := lipgloss.LightDark(dark)
 	return styles{
-		title:  r.NewStyle().Bold(true),
-		cursor: r.NewStyle().Reverse(true),
-		dim:    r.NewStyle().Faint(true),
-		err:    r.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#B00000", Dark: "#FF5F5F"}),
-		prod: r.NewStyle().Bold(true).Foreground(lipgloss.AdaptiveColor{Light: "#FFFFFF", Dark: "#FFFFFF"}).
-			Background(lipgloss.AdaptiveColor{Light: "#C00000", Dark: "#D70000"}),
-		staging: r.NewStyle().Foreground(lipgloss.AdaptiveColor{Light: "#8A6D00", Dark: "#E5C07B"}),
-		dev:     r.NewStyle().Faint(true),
+		title:   lipgloss.NewStyle().Bold(true),
+		cursor:  lipgloss.NewStyle().Reverse(true),
+		dim:     lipgloss.NewStyle().Faint(true),
+		err:     lipgloss.NewStyle().Foreground(c(lipgloss.Color("#B00000"), lipgloss.Color("#FF5F5F"))),
+		prod:    lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#FFFFFF")).Background(c(lipgloss.Color("#C00000"), lipgloss.Color("#D70000"))),
+		staging: lipgloss.NewStyle().Foreground(c(lipgloss.Color("#8A6D00"), lipgloss.Color("#E5C07B"))),
+		dev:     lipgloss.NewStyle().Faint(true),
 	}
 }
 
@@ -50,8 +51,14 @@ func (s styles) badge(env core.Env) string {
 	return string(env)
 }
 
-// View implements tea.Model.
-func (m Model) View() string {
+// View implements tea.Model: the browser, full screen.
+func (m Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	return v
+}
+
+func (m Model) render() string {
 	if m.width <= 0 || m.height <= 0 {
 		return ""
 	}

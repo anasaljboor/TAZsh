@@ -8,8 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/anasaljboor/tazsh/internal/core"
 )
@@ -68,16 +67,16 @@ type Model struct {
 }
 
 // New loads the catalog and returns the browser. conn may be nil: Enter then says how to connect from the CLI.
-func New(load Loader, conn Connector, r *lipgloss.Renderer) (Model, error) {
-	m := Model{load: load, conn: conn, st: newStyles(r), open: map[string]bool{}}
+func New(load Loader, conn Connector) (Model, error) {
+	m := Model{load: load, conn: conn, st: newStyles(true), open: map[string]bool{}}
 	if err := m.reload(); err != nil {
 		return m, err
 	}
 	return m, nil
 }
 
-// Init implements tea.Model.
-func (m Model) Init() tea.Cmd { return nil }
+// Init asks the terminal for its background, to pick colours that read on it.
+func (m Model) Init() tea.Cmd { return tea.RequestBackgroundColor }
 
 func (m *Model) reload() error {
 	c, d, err := m.load()
@@ -96,6 +95,9 @@ func (m *Model) reload() error {
 	m.reveal(m.selHost)
 	if m.searching {
 		m.runSearch()
+		if i := slices.IndexFunc(m.results, func(r row) bool { return r.id == m.selHost }); i >= 0 {
+			m.rcursor = i // a reload keeps the cursor on the host, as in the tree
+		}
 	}
 	return nil
 }
@@ -200,19 +202,30 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
-	case tea.KeyMsg:
+	case tea.BackgroundColorMsg:
+		m.st = newStyles(msg.IsDark())
+	case tea.PasteMsg:
+		if m.searching { // a paste in the tree is ignored: its letters are not commands
+			m.query += msg.Content
+			m.runSearch()
+			m.selectResult()
+		}
+	case tea.KeyPressMsg:
 		if m.help {
-			m.help = false // any key closes help
+			m.help = false // any key closes help; q and ctrl+c still quit
+			if k := msg.String(); k == "q" || k == "ctrl+c" {
+				return m, tea.Quit
+			}
 			return m, nil
 		}
 		if m.searching {
 			return m.searchKey(msg)
 		}
-		if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 { // fast typing or a paste: one key per rune
+		if r := []rune(msg.Text); len(r) > 1 { // fast typing can arrive as one key: one key per rune
 			var next tea.Model = m
-			cmds := make([]tea.Cmd, len(msg.Runes))
-			for i, r := range msg.Runes {
-				next, cmds[i] = next.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+			cmds := make([]tea.Cmd, len(r))
+			for i, c := range r {
+				next, cmds[i] = next.Update(tea.KeyPressMsg{Text: string(c), Code: c})
 			}
 			return next, tea.Batch(cmds...)
 		}
@@ -221,7 +234,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) treeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) treeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	r, ok := m.selected()
 	switch msg.String() {
 	case "q", "ctrl+c":
@@ -286,34 +299,40 @@ func (m *Model) toParent(r row) {
 	}
 }
 
-func (m Model) searchKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.Type {
-	case tea.KeyEsc, tea.KeyCtrlC:
+func (m Model) searchKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "esc", "ctrl+c":
 		m.searching = false
 		m.reveal(m.selHost)
 		return m, nil
-	case tea.KeyUp:
+	case "up":
 		m.rcursor = max(0, m.rcursor-1)
-	case tea.KeyDown:
-		m.rcursor = min(len(m.results)-1, m.rcursor+1)
-	case tea.KeyEnter:
+	case "down":
+		m.rcursor = max(0, min(len(m.results)-1, m.rcursor+1))
+	case "enter":
 		if r, ok := m.selected(); ok {
 			return m, m.connect(r.id)
 		}
-	case tea.KeyBackspace:
+	case "backspace":
 		if q := []rune(m.query); len(q) > 0 {
 			m.query = string(q[:len(q)-1])
 			m.runSearch()
 		}
-	case tea.KeyRunes, tea.KeySpace:
-		m.query += string(msg.Runes)
-		m.runSearch()
+	default:
+		if msg.Text != "" {
+			m.query += msg.Text
+			m.runSearch()
+		}
 	}
-	m.rcursor = max(0, m.rcursor)
+	m.selectResult()
+	return m, nil
+}
+
+// selectResult remembers the result under the cursor, for esc and reloads.
+func (m *Model) selectResult() {
 	if r, ok := m.selected(); ok {
 		m.selHost = r.id
 	}
-	return m, nil
 }
 
 // connect starts a session, or says why it cannot.
