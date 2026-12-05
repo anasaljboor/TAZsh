@@ -61,16 +61,31 @@ func fixture() *core.Catalog {
 
 var testDefaults = core.Defaults{User: "me", Port: 22}
 
-// fakeConn records Connect calls; its command reports nothing.
-type fakeConn struct{ calls []string }
+// fakeConn records Connect calls. Its command runs during, then ends the session
+// with code and errLine, as the real one reports `tazsh connect`.
+type fakeConn struct {
+	calls   []string
+	code    int
+	errLine string
+	during  func() // runs inside the "session", e.g. to change the catalog
+}
 
 func (f *fakeConn) Connect(hostID string) tea.Cmd {
 	f.calls = append(f.calls, hostID)
-	return func() tea.Msg { return nil }
+	return func() tea.Msg {
+		if f.during != nil {
+			f.during()
+		}
+		return SessionEnded{HostID: hostID, Code: f.code, Err: f.errLine}
+	}
 }
 
+// newModel builds a sized model; conn nil means a fakeConn nobody looks at.
 func newModel(t *testing.T, c *core.Catalog, conn Connector, w, h int) Model {
 	t.Helper()
+	if conn == nil {
+		conn = &fakeConn{}
+	}
 	m, err := New(func() (*core.Catalog, core.Defaults, error) { return c, testDefaults, nil }, conn)
 	if err != nil {
 		t.Fatal(err)
@@ -287,9 +302,68 @@ func TestEnterConnects(t *testing.T) {
 	}
 }
 
-func TestNoConnectorSaysHowToConnect(t *testing.T) {
-	m := press(moveTo(t, newModel(t, fixture(), nil, 120, 30), "h_vps"), "enter")
-	if !strings.Contains(m.status, `tazsh connect "personal-vps"`) {
+// session presses enter on hostID and feeds the session's end back, as bubbletea would.
+func session(t *testing.T, m Model, hostID string) Model {
+	t.Helper()
+	next, cmd := moveTo(t, m, hostID).Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatalf("enter on %s started no session", hostID)
+	}
+	return update(next.(Model), cmd()) //nolint:forcetypeassert // our model
+}
+
+func TestSessionResult(t *testing.T) {
+	for _, tt := range []struct {
+		code    int
+		errLine string
+		want    string
+		isErr   bool
+	}{
+		{0, "", "personal-vps: session ended", false},
+		{3, "", "personal-vps: exit 3", false},
+		{255, "connection to personal-vps lost", "personal-vps: connection lost", true},
+		{1, "connect personal-vps: target (...): authentication failed for me (tried: ssh-agent)",
+			"personal-vps: connect personal-vps: target (...): authentication failed for me (tried: ssh-agent)", true},
+		{1, "", "personal-vps: exit 1", true},
+		{-1, "start tazsh connect: no such file", "personal-vps: start tazsh connect: no such file", true},
+		// The line comes from the child, partly from the server: no control characters reach the screen.
+		{1, "disconnect: \x1b]0;pwned\x07evil\u202e", "personal-vps: disconnect: ]0;pwnedevil", true},
+	} {
+		conn := &fakeConn{code: tt.code, errLine: tt.errLine}
+		m := session(t, newModel(t, fixture(), conn, 120, 30), "h_vps")
+		if m.status != tt.want || m.statusErr != tt.isErr || cursorID(m) != "h_vps" {
+			t.Errorf("code %d: status %q (error %v), cursor %s; want %q (error %v)", tt.code, m.status, m.statusErr, cursorID(m), tt.want, tt.isErr)
+		}
+	}
+}
+
+func TestSessionReloadsCatalog(t *testing.T) {
+	c := fixture()
+	conn := &fakeConn{code: 3, during: func() {
+		c.Hosts["h_new"] = core.Host{ID: "h_new", Name: "new", Address: "192.0.2.9"}
+	}}
+	m := press(moveTo(t, newModel(t, c, conn, 120, 30), "g_prod"), "right") // db-1 sits in a closed group
+	m = session(t, m, "h_db")
+	if m.find(hostRow, "h_new") < 0 || cursorID(m) != "h_db" || !strings.Contains(m.status, "db-1: exit 3") {
+		t.Errorf("after the session: new host visible %v, cursor on %s, status %q", m.find(hostRow, "h_new") >= 0, cursorID(m), m.status)
+	}
+	// From a search result: back in the results, on the same host.
+	m = press(m, "/", "env:prod", "down", "down") // h_gw h_bastion h_db
+	if m = update(m, conn.Connect("h_db")()); !m.searching || cursorID(m) != "h_db" {
+		t.Errorf("after a session from search: searching %v, cursor on %s", m.searching, cursorID(m))
+	}
+	// The host was deleted meanwhile: the result still names it.
+	delete(c.Hosts, "h_db")
+	if m = update(m, conn.Connect("h_db")()); !strings.HasPrefix(m.status, "h_db: exit 3") {
+		t.Errorf("deleted host: status %q", m.status)
+	}
+}
+
+func TestSessionReloadFails(t *testing.T) {
+	conn := &fakeConn{}
+	m := newModel(t, fixture(), conn, 120, 30)
+	m.load = func() (*core.Catalog, core.Defaults, error) { return nil, core.Defaults{}, io.ErrUnexpectedEOF }
+	if m = session(t, m, "h_vps"); !m.statusErr || !strings.Contains(m.status, "reload") {
 		t.Errorf("status %q", m.status)
 	}
 }

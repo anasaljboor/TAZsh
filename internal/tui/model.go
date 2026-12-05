@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -16,9 +17,19 @@ import (
 // Loader reads the catalog and defaults; the TUI calls it at start and on reload.
 type Loader func() (*core.Catalog, core.Defaults, error)
 
-// Connector starts a session to a host. The command it returns runs the session.
+// Connector starts a session to a host. The command it returns runs the
+// session and ends with a SessionEnded.
 type Connector interface {
 	Connect(hostID string) tea.Cmd
+}
+
+// SessionEnded is how a session ended: `tazsh connect`'s exit code and its last
+// error line ("" when there is none). Code -1: the session could not start.
+// Err comes from the child, partly from the server: it is shown without control characters.
+type SessionEnded struct {
+	HostID string
+	Code   int
+	Err    string
 }
 
 type kind int
@@ -66,7 +77,7 @@ type Model struct {
 	statusErr     bool
 }
 
-// New loads the catalog and returns the browser. conn may be nil: Enter then says how to connect from the CLI.
+// New loads the catalog and returns the browser; Enter on a host connects through conn.
 func New(load Loader, conn Connector) (Model, error) {
 	m := Model{load: load, conn: conn, st: newStyles(true), open: map[string]bool{}}
 	if err := m.reload(); err != nil {
@@ -202,6 +213,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
+	case SessionEnded:
+		m.endSession(msg)
 	case tea.BackgroundColorMsg:
 		m.st = newStyles(msg.IsDark())
 	case tea.PasteMsg:
@@ -342,11 +355,49 @@ func (m *Model) connect(hostID string) tea.Cmd {
 		m.setStatus(err.Error(), true)
 		return nil
 	}
-	if m.conn == nil {
-		m.setStatus("connect from the CLI for now: tazsh connect "+strconv.Quote(strings.ReplaceAll(core.HostPath(m.c, hostID), " / ", "/")), false)
-		return nil
-	}
+	// ponytail: no confirmation step for PROD hosts; upgrade path is an opt-in confirm_prod setting.
+	// ponytail: no "recent hosts" list; upgrade path is a small table in the store (own spec).
 	return m.conn.Connect(hostID)
+}
+
+// endSession reloads the catalog (it may have changed meanwhile), keeps the
+// cursor on the host and shows how the session ended.
+func (m *Model) endSession(s SessionEnded) {
+	m.selHost = s.HostID
+	if err := m.reload(); err != nil {
+		m.setStatus("reload: "+err.Error(), true)
+		return
+	}
+	name := s.HostID
+	if h, ok := m.c.Hosts[s.HostID]; ok {
+		name = h.Name
+	}
+	text, isErr := sessionText(s)
+	m.setStatus(name+": "+printable(text), isErr)
+}
+
+func sessionText(s SessionEnded) (string, bool) {
+	switch {
+	case s.Code == 0:
+		return "session ended", false
+	case s.Code == 255: // ssh's code for a lost connection
+		return "connection lost", true
+	case (s.Code == 1 || s.Code < 0) && s.Err != "": // could not connect: auth, host key, network
+		return s.Err, true
+	case s.Code == 1 || s.Code < 0:
+		return "exit " + strconv.Itoa(s.Code), true
+	}
+	return "exit " + strconv.Itoa(s.Code), false // the remote shell's own status
+}
+
+// printable drops control and format characters, so text from the child cannot drive the terminal.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func deref(s *string) string {

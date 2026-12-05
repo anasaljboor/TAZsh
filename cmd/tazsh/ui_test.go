@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -27,7 +29,7 @@ func TestUIDetailsMatchHostShow(t *testing.T) {
 	ok(t, "host", "add", "db-1", "--address", "10.0.0.5", "--group", "acme/prod", "--tag", "db", "--tag", "eu")
 	show := strings.Split(strings.TrimSpace(ok(t, "host", "show", "db-1")), "\n")[1:] // after the header
 
-	m, err := tui.New(view, nil)
+	m, err := tui.New(view, execConnector{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,6 +40,48 @@ func TestUIDetailsMatchHostShow(t *testing.T) {
 	for _, line := range show {
 		if !strings.Contains(screen, strings.TrimSpace(line)) {
 			t.Errorf("details lack the host show line %q:\n%s", line, screen)
+		}
+	}
+}
+
+func TestErrLine(t *testing.T) {
+	for _, tt := range []struct {
+		writes []string
+		want   string
+	}{
+		{[]string{"connecting to db-1\n", "tazsh: connection to db-1 lost\n"}, "connection to db-1 lost"},
+		// Split writes, CRLF, and the lines after a multi-line error keep the first line.
+		{[]string{"tazsh: connect db-1: HOST KEY", " MISMATCH ...\r\n", "  known_hosts:1  ssh-ed25519 SHA256:x\n"}, "connect db-1: HOST KEY MISMATCH ..."},
+		{[]string{"tazsh: no newline at the end"}, "no newline at the end"},
+		{[]string{"connecting to db-1\n"}, ""},
+		{[]string{"tazsh: " + strings.Repeat("x", 3*maxErrLine) + "\n"}, strings.Repeat("x", maxErrLine-len("tazsh: "))},
+	} {
+		var l errLine
+		for _, w := range tt.writes {
+			if n, err := l.Write([]byte(w)); n != len(w) || err != nil {
+				t.Fatalf("Write = %d, %v", n, err)
+			}
+		}
+		if got := l.last(); got != tt.want {
+			t.Errorf("writes %q: last = %q, want %q", tt.writes, got, tt.want)
+		}
+	}
+}
+
+func TestSessionEnded(t *testing.T) {
+	exit3 := exec.Command("sh", "-c", "exit 3").Run()
+	for _, tt := range []struct {
+		err  error
+		line string
+		want tui.SessionEnded
+	}{
+		{nil, "", tui.SessionEnded{HostID: "h"}},
+		{exit3, "", tui.SessionEnded{HostID: "h", Code: 3}},
+		{exit3, "auth failed", tui.SessionEnded{HostID: "h", Code: 3, Err: "auth failed"}},
+		{errors.New("fork/exec /gone: no such file"), "", tui.SessionEnded{HostID: "h", Code: -1, Err: "tazsh connect: fork/exec /gone: no such file"}},
+	} {
+		if got := sessionEnded("h", tt.err, tt.line); got != tt.want {
+			t.Errorf("sessionEnded(%v, %q) = %+v, want %+v", tt.err, tt.line, got, tt.want)
 		}
 	}
 }
