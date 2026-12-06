@@ -4,7 +4,7 @@ GOSEC         := go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
-.PHONY: test lint sec e2e run proto
+.PHONY: test lint sec e2e run proto proto-check
 
 test:
 	go test -race ./...
@@ -33,6 +33,11 @@ e2e:
 # Generated code is committed; CI fails when this changes it.
 proto:
 	$(BUF) generate --clean
+
+# The contract only changes compatibly (docs/ARCHITECTURE.md): FILE rules catch removed, renamed,
+# renumbered or retyped fields and enum values. Needs main's history (CI checks out with fetch-depth 0).
+proto-check:
+	$(BUF) breaking --against '.git#branch=main'
 
 run:
 	go run ./cmd/tazsh
