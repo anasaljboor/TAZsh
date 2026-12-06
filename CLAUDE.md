@@ -18,7 +18,7 @@ Go module: `github.com/anasaljboor/tazsh`. Binary: `tazsh`.
 - Storage: SQLite via `modernc.org/sqlite` (pure Go)
 - Vault crypto: `filippo.io/age` or `x/crypto/nacl/secretbox` + `x/crypto/argon2`
 - TUI: `charm.land/bubbletea/v2`, `charm.land/lipgloss/v2`; tests with `teatest/v2` (v2: v1 queries the terminal at init in every command, spec 006)
-- GUI (phase 2): Wails v2 + xterm.js
+- GUI (spec 008): Wails v3 + Svelte (TypeScript) + xterm.js, on macOS, Linux and Windows
 
 Do not add a dependency without saying why in the PR description. Prefer stdlib.
 
