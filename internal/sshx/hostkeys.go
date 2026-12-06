@@ -49,7 +49,7 @@ func (h *HostKeys) db() (ssh.HostKeyCallback, error) {
 
 // Callback checks a hop's host key; hostname is the "host:port" the hop was dialed with.
 //   - known and matching: accept
-//   - unknown: ask the user (interactive only); "yes" records it in OwnFile
+//   - unknown: ask the user (interactive only); a confirmation of its fingerprint records it in OwnFile
 //   - mismatch or revoked: refuse. Nothing overrides this; the user edits the file.
 //
 // A hostname that known_hosts would read as a pattern ("db,*") is refused first:
@@ -113,6 +113,9 @@ type HostKeyMismatchError struct {
 }
 
 func (e *HostKeyMismatchError) Error() string {
+	if e.Revoked && len(e.Known) == 0 {
+		return fmt.Sprintf("host key of %s is revoked; refusing to connect", e.Host)
+	}
 	if e.Revoked {
 		return fmt.Sprintf("host key of %s is revoked (%s:%d); refusing to connect", e.Host, e.Known[0].File, e.Known[0].Line)
 	}
@@ -144,13 +147,13 @@ func (h *HostKeys) trust(hostname string, key ssh.PublicKey) error {
 			ErrHostKeyUnknown, hostname, key.Type(), fp)
 	}
 	host := knownhosts.Normalize(hostname)
-	answer, err := h.Prompter.Prompt(Question{Kind: PromptHostKey, HostKey: &HostKeyInfo{Host: host, Type: key.Type(), Fingerprint: fp},
+	ok, err := h.Prompter.ConfirmHostKey(Question{Kind: PromptHostKey, HostKey: &HostKeyInfo{Host: host, Type: key.Type(), Fingerprint: fp},
 		Message: fmt.Sprintf("The host %s is not known yet.\n%s key fingerprint is %s.\n"+
 			`Trust this host key? Type "yes" to continue: `, host, key.Type(), fp)})
 	if err != nil {
 		return fmt.Errorf("%w for %s: %w", ErrHostKeyUnknown, hostname, err)
 	}
-	if string(answer) != "yes" {
+	if !ok {
 		return notTrusted(fmt.Sprintf("host key of %s not trusted; nothing was recorded", hostname))
 	}
 	return h.record(hostname, key)

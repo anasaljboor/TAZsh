@@ -2,6 +2,9 @@ package app
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -22,10 +25,11 @@ const (
 )
 
 // Prompter asks the user in-process, instead of PromptAsk events (the CLI asks on its terminal).
-// Callers zero the returned bytes when done.
+// Its answers follow PromptAnswer's rules: a host key is trusted only through confirm_fingerprint.
+// The app zeroes the answer bytes when done.
 type Prompter interface {
 	Interactive() bool
-	Prompt(q *pb.PromptAsk) ([]byte, error)
+	Prompt(q *pb.PromptAsk) (*pb.PromptAnswer, error)
 	Notice(msg string)
 }
 
@@ -68,17 +72,25 @@ func (a *App) emit(e *pb.Event) {
 }
 
 // Respond answers the PromptAsk with promptID. An answer to a prompt that is gone
-// (answered, or its session ended) is NOT_FOUND, and its bytes are zeroed.
+// (answered, or its session ended) is NOT_FOUND; confirm_fingerprint on a prompt other than
+// a host key's is INVALID_ARGUMENT, and the prompt still waits. Either way the bytes are zeroed.
 func (a *App) Respond(promptID string, answer *pb.PromptAnswer) error {
 	a.mu.Lock()
-	ch, ok := a.prompts[promptID]
-	delete(a.prompts, promptID)
+	p, ok := a.prompts[promptID]
+	misplaced := ok && p.kind != pb.PromptKind_PROMPT_KIND_HOST_KEY && answer.GetConfirmFingerprint() != ""
+	if ok && !misplaced {
+		delete(a.prompts, promptID)
+	}
 	a.mu.Unlock()
-	if !ok {
+	switch {
+	case !ok:
 		clear(answer.GetAnswer()) // a password typed too late is still a password
 		return &Error{Code: pb.ErrorCode_ERROR_CODE_NOT_FOUND, Message: fmt.Sprintf("prompt %q: not found", promptID), Field: "prompt_id"}
+	case misplaced:
+		clear(answer.GetAnswer())
+		return invalid("confirm_fingerprint", "prompt %q: confirm_fingerprint is only for host-key prompts", promptID)
 	}
-	ch <- answer // buffered: never blocks
+	p.ch <- answer
 	return nil
 }
 
@@ -124,10 +136,11 @@ func (a *App) OpenSession(ctx context.Context, req *pb.SessionOpenRequest) (*pb.
 		return ss.closing
 	}
 
-	var p sshx.Prompter = &eventPrompter{a: a, ctx: sctx, sid: id, interactive: req.GetInteractive()}
+	var fp Prompter = &eventPrompter{a: a, ctx: sctx, sid: id, interactive: req.GetInteractive()}
 	if a.opt.Prompter != nil {
-		p = inProcess{a.opt.Prompter, id}
+		fp = a.opt.Prompter
 	}
+	p := sshxPrompter{fp, id}
 	hk.Prompter = p
 	name := func(hostID string) string { return core.HostPath(s.c, hostID) }
 	stop := context.AfterFunc(ctx, cancel) // the caller giving up stops the dial, not the session
@@ -335,49 +348,89 @@ type eventPrompter struct {
 	interactive bool
 }
 
+// pending is a PromptAsk waiting for Respond.
+type pending struct {
+	kind pb.PromptKind
+	ch   chan *pb.PromptAnswer // buffered: Respond never blocks
+}
+
 func (p *eventPrompter) Interactive() bool { return p.interactive }
 
 func (p *eventPrompter) Notice(msg string) {
-	p.a.emit(&pb.Event{Event: &pb.Event_Notice{Notice: &pb.Notice{SessionId: p.sid, Message: cleanRemote(msg, true, maxMultiLine)}}})
+	p.a.emit(&pb.Event{Event: &pb.Event_Notice{Notice: &pb.Notice{SessionId: p.sid, Message: msg}}})
 }
 
-func (p *eventPrompter) Prompt(q sshx.Question) ([]byte, error) {
+func (p *eventPrompter) Prompt(q *pb.PromptAsk) (*pb.PromptAnswer, error) {
 	if !p.interactive {
 		return nil, sshx.ErrNotInteractive
 	}
-	ask := ask(q, p.sid)
+	q.PromptId = newPromptID()
 	ch := make(chan *pb.PromptAnswer, 1)
 	p.a.mu.Lock()
-	p.a.next++
-	ask.PromptId = "p" + strconv.Itoa(p.a.next)
-	p.a.prompts[ask.PromptId] = ch
+	p.a.prompts[q.PromptId] = pending{q.GetKind(), ch}
 	p.a.mu.Unlock()
-	p.a.emit(&pb.Event{Event: &pb.Event_PromptAsk{PromptAsk: ask}})
+	p.a.emit(&pb.Event{Event: &pb.Event_PromptAsk{PromptAsk: q}})
 	select {
 	case ans := <-ch:
-		if ans.GetCancel() {
-			clear(ans.GetAnswer())
-			return nil, errPromptCancelled
-		}
-		return ans.GetAnswer(), nil // the caller clears it
+		return ans, nil
 	case <-p.ctx.Done():
 		p.a.mu.Lock()
-		delete(p.a.prompts, ask.PromptId)
+		delete(p.a.prompts, q.PromptId)
 		p.a.mu.Unlock()
+		select {
+		case ans := <-ch: // answered just as the session ended
+			clear(ans.GetAnswer())
+		default:
+		}
 		return nil, fmt.Errorf("prompt: %w", p.ctx.Err())
 	}
 }
 
-// inProcess hands questions to Options.Prompter as PromptAsk messages.
-type inProcess struct {
+// newPromptID is 128 random bits in hex: only whoever received a PromptAsk can answer it.
+func newPromptID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b) // never fails: crypto/rand crashes the program instead
+	return hex.EncodeToString(b)
+}
+
+// sshxPrompter puts sshx's questions to a Prompter (in-process, or events) as PromptAsk
+// messages, and holds every answer to PromptAnswer's rules.
+type sshxPrompter struct {
 	p   Prompter
 	sid string
 }
 
-func (p inProcess) Interactive() bool { return p.p.Interactive() }
-func (p inProcess) Notice(msg string) { p.p.Notice(cleanRemote(msg, true, maxMultiLine)) }
-func (p inProcess) Prompt(q sshx.Question) ([]byte, error) {
-	return p.p.Prompt(ask(q, p.sid)) //nolint:wrapcheck // the front end's error is passed through as is
+func (p sshxPrompter) Interactive() bool { return p.p.Interactive() }
+func (p sshxPrompter) Notice(msg string) { p.p.Notice(cleanRemote(msg, true, maxMultiLine)) }
+
+func (p sshxPrompter) Prompt(q sshx.Question) ([]byte, error) {
+	ans, err := p.answer(ask(q, p.sid))
+	return ans.GetAnswer(), err // the caller clears it
+}
+
+// ConfirmHostKey trusts only a confirm_fingerprint equal to the fingerprint asked about; answer bytes are ignored.
+func (p sshxPrompter) ConfirmHostKey(q sshx.Question) (bool, error) {
+	a := ask(q, p.sid)
+	ans, err := p.answer(a)
+	if err != nil {
+		return false, err
+	}
+	clear(ans.GetAnswer())
+	fp := a.GetHostKey().GetFingerprint()
+	return fp != "" && subtle.ConstantTimeCompare([]byte(ans.GetConfirmFingerprint()), []byte(fp)) == 1, nil
+}
+
+// answer asks a; a cancelled answer is errPromptCancelled, and on any error the answer is wiped.
+func (p sshxPrompter) answer(a *pb.PromptAsk) (*pb.PromptAnswer, error) {
+	ans, err := p.p.Prompt(a)
+	if err == nil && ans.GetCancel() {
+		err = errPromptCancelled
+	}
+	if err != nil {
+		clear(ans.GetAnswer())
+		return nil, err //nolint:wrapcheck // the front end's error is passed through as is
+	}
+	return ans, nil
 }
 
 var promptKinds = map[sshx.PromptKind]pb.PromptKind{

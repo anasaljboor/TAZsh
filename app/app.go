@@ -51,7 +51,7 @@ type App struct {
 	closed    bool
 	next      int // the last ID handed out to a session, prompt or listener
 	sessions  map[string]*session
-	prompts   map[string]chan *pb.PromptAnswer
+	prompts   map[string]pending
 	listeners map[int]func(*pb.Event)
 	wg        sync.WaitGroup // session goroutines
 }
@@ -62,7 +62,7 @@ func New(opt Options) (*App, error) {
 	if opt.Paths == nil {
 		return nil, invalid("paths", "app: Options.Paths is required")
 	}
-	return &App{opt: opt, sessions: map[string]*session{}, prompts: map[string]chan *pb.PromptAnswer{},
+	return &App{opt: opt, sessions: map[string]*session{}, prompts: map[string]pending{},
 		listeners: map[int]func(*pb.Event){}}, nil
 }
 

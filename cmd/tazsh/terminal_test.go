@@ -47,13 +47,24 @@ func TestTermPrompterOnTerminal(t *testing.T) {
 			t.Fatal(err)
 		}
 		got, err := p.Prompt(&pb.PromptAsk{Message: "Q? ", Secret: tt.secret})
-		if err != nil || string(got) != tt.want {
+		if err != nil || string(got.GetAnswer()) != tt.want {
 			t.Errorf("secret=%v: got %q, err %v", tt.secret, got, err)
 		}
 		if !tt.secret {
 			// Drop "next" and the echo before the secret round.
 			_, _ = screen.Write([]byte("\n"))
 			_, _ = p.Prompt(&pb.PromptAsk{})
+		}
+	}
+	// A host key: "yes" confirms the fingerprint shown, anything else nothing.
+	hk := &pb.PromptAsk{Kind: pb.PromptKind_PROMPT_KIND_HOST_KEY, HostKey: &pb.HostKey{Fingerprint: "SHA256:abc"}}
+	for typed, want := range map[string]string{"yes\n": "SHA256:abc", "y\n": "", "SHA256:abc\n": ""} {
+		if _, err := screen.Write([]byte(typed)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := p.Prompt(hk)
+		if err != nil || got.GetConfirmFingerprint() != want || got.GetAnswer() != nil {
+			t.Errorf("host key, typed %q: got %v, err %v", typed, got, err)
 		}
 	}
 	if !strings.HasPrefix(shown.String(), "Q? ") {
