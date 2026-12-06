@@ -181,3 +181,19 @@ func TestCheckAddress(t *testing.T) {
 		}
 	}
 }
+
+// Bidi controls reorder the text shown after them (e.g. in a prompt or error naming the host),
+// so catalog text cannot hold them. Other format characters, such as the joiner in emoji, stay allowed.
+func TestBidiControlsRejected(t *testing.T) {
+	for _, r := range []rune{0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069} {
+		s := "db" + string(r) + "1"
+		if CheckName(s) == nil || CheckText(s) == nil || CheckTag(s) == nil || CheckKeyRef("~/.ssh/"+s) == nil {
+			t.Errorf("U+%04X accepted", r)
+		}
+	}
+	for _, s := range []string{"\U0001F468" + string(rune(0x200d)) + "\U0001F4BB dev", "caf\u00e9"} {
+		if err := CheckName(s); err != nil {
+			t.Errorf("CheckName(%q) = %v", s, err)
+		}
+	}
+}

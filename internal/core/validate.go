@@ -145,8 +145,15 @@ func Validate(c *Catalog) error {
 	return errors.Join(errs...)
 }
 
+// isBidi reports whether r is a bidi control: it reorders the text after it, so a name
+// could display as another (e.g. in a prompt or error). Other format characters, such as
+// the zero-width joiner in emoji, are allowed.
+func isBidi(r rune) bool {
+	return r == '\u061c' || r == '\u200e' || r == '\u200f' || (r >= '\u202a' && r <= '\u202e') || (r >= '\u2066' && r <= '\u2069')
+}
+
 // CheckName reports whether n can name a host or group: 1-128 characters, not
-// blank, no '/' (the path separator) and no control characters.
+// blank, no '/' (the path separator), no control characters and no bidi controls.
 func CheckName(n string) error {
 	switch {
 	case strings.TrimSpace(n) == "":
@@ -159,15 +166,20 @@ func CheckName(n string) error {
 		return fmt.Errorf("name %q is not valid UTF-8", n)
 	case strings.ContainsFunc(n, unicode.IsControl):
 		return fmt.Errorf("name %q contains a control character", n)
+	case strings.ContainsFunc(n, isBidi):
+		return fmt.Errorf("name %q contains a bidi control character", n)
 	}
 	return nil
 }
 
-// CheckText reports whether s can be stored and printed: valid UTF-8 and no
-// control characters, which a terminal could act on. Its error never contains s.
+// CheckText reports whether s can be stored and printed: valid UTF-8, no control
+// characters (a terminal could act on them) and no bidi controls. Its error never contains s.
 func CheckText(s string) error {
 	if !utf8.ValidString(s) || strings.ContainsFunc(s, unicode.IsControl) {
 		return errors.New("contains invalid UTF-8 or a control character")
+	}
+	if strings.ContainsFunc(s, isBidi) {
+		return errors.New("contains a bidi control character")
 	}
 	return nil
 }
@@ -196,7 +208,7 @@ func CheckAddress(a string) error {
 const maxTagLen = 64
 
 // CheckTag reports whether tag is a valid host tag: 1-64 characters, valid UTF-8,
-// no whitespace, no comma, no control characters.
+// no whitespace, no comma, no control or bidi control characters.
 // The importer and the CLI share these rules.
 func CheckTag(tag string) error {
 	switch {
@@ -212,6 +224,8 @@ func CheckTag(tag string) error {
 		return fmt.Errorf("tag %q is not valid UTF-8", tag)
 	case strings.ContainsFunc(tag, unicode.IsControl):
 		return fmt.Errorf("tag %q contains a control character", tag)
+	case strings.ContainsFunc(tag, isBidi):
+		return fmt.Errorf("tag %q contains a bidi control character", tag)
 	}
 	return nil
 }
@@ -224,6 +238,8 @@ func CheckKeyRef(ref string) error {
 		return errors.New("KeyRef holds key material, only a path or reference is allowed")
 	case len(ref) > maxKeyRefLen:
 		return fmt.Errorf("KeyRef longer than %d bytes", maxKeyRefLen)
+	case strings.ContainsFunc(ref, isBidi): // shown in passphrase prompts
+		return errors.New("KeyRef contains a bidi control character")
 	}
 	return nil
 }
