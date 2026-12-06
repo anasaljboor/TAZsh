@@ -53,8 +53,20 @@ func escapeEnd(rs []rune, i int) int {
 		if j == len(rs) {
 			return i
 		}
-		kind = map[rune]rune{'[': 0x9b, ']': 0x9d, 'P': 0x90, 'X': 0x98, '^': 0x9e, '_': 0x9f}[rs[j]]
-		if kind == 0 {
+		switch rs[j] { // the 7-bit form of each C1 introducer
+		case '[':
+			kind = 0x9b
+		case ']':
+			kind = 0x9d
+		case 'P':
+			kind = 0x90
+		case 'X':
+			kind = 0x98
+		case '^':
+			kind = 0x9e
+		case '_':
+			kind = 0x9f
+		default:
 			return j
 		}
 		j++
