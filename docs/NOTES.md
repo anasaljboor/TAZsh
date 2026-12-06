@@ -104,3 +104,21 @@ Choices made inside the spec:
 - `session.input` gained `eof` (piped input must reach the remote as end of file).
 - Key-file errors (missing file, wrong passphrase) are UNAVAILABLE, not AUTH_FAILED: typing them would change
   their text. Marked `shortcut:` in app/session.go.
+
+### 2026-12-06 — spec 007b on `feat/007b-sanitise`, `-hostkey-confirm`, `-key-errors`, `-proto-check` (stacked)
+
+Choices made inside the spec:
+- Part 1: `cleanRemote` also drops Unicode format characters (Cf, e.g. U+202E), like sshx's `escape` already did.
+  sshx keeps showing keyboard-interactive escapes as visible `\x1b` (defence in depth, CLI unchanged); x/crypto quotes
+  a server's channel-reject reason. Both are inert text, so tests check for control characters, not for the text.
+  The SSH exit *message* never leaves sshx (an exit status with a message is just the status), so nothing to clean there.
+- Part 2: `sshx.Prompter` gained `ConfirmHostKey(q) (bool, error)`; `app.Prompter.Prompt` returns a `*pb.PromptAnswer`,
+  so the CLI and events share one fingerprint check. A misplaced `confirm_fingerprint` is INVALID_ARGUMENT and the prompt
+  keeps waiting (a correct answer can follow). An answer buffered as the session ends is now wiped (run-3 note).
+- Part 2: `CheckAddress` is ASCII only. A stored catalog with a non-ASCII address (e.g. `bücher.example`) now fails to
+  load until the address is changed to punycode.
+- Part 3: "encrypted key, no terminal to ask" and a cancelled passphrase prompt stay UNAVAILABLE: the spec lists neither.
+  TAZsh does not check key file permissions today, so "bad permissions" only covers an unreadable file.
+- Part 4: a PR checkout has no local `main`, which `.git#branch=main` needs; CI creates it from `origin/main` first.
+  Checked by hand in a scratch clone: renumbering `PromptAnswer.cancel` (committed) and retyping `HostKey.fingerprint`
+  both fail `make proto-check` with exit 100.
