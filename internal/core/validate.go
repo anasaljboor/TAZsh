@@ -172,18 +172,20 @@ func CheckText(s string) error {
 	return nil
 }
 
-// CheckAddress reports whether a is a hostname or IP address: letters, digits and
-// - . _ : % only. TAZsh records the address in known_hosts, where ',' '*' '?' '!'
+// CheckAddress reports whether a is a hostname or IP address: ASCII letters, digits and
+// - . _ : % only, so a look-alike Unicode name cannot appear in a trust prompt
+// (internationalised names are entered in punycode, xn--...). TAZsh records the address in known_hosts, where ',' '*' '?' '!'
 // '@' '[' and spaces are patterns and markers: "db,*" would trust db's key for every host.
 // A ':' is allowed only in an IPv6 address: known_hosts reads "10.0.0.9:2222" as host:port.
 func CheckAddress(a string) error {
 	if a == "" {
 		return errors.New("empty address")
 	}
-	if !utf8.ValidString(a) || strings.ContainsFunc(a, func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune("-._:%", r)
+	if strings.ContainsFunc(a, func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && !strings.ContainsRune("-._:%", r)
 	}) {
-		return fmt.Errorf("address %q: only letters, digits and - . _ : %% are allowed", a)
+		return fmt.Errorf("address %q: only ASCII letters, digits and - . _ : %% are allowed; "+
+			"enter an internationalised name in punycode (xn--...)", a)
 	}
 	if ip, err := netip.ParseAddr(a); strings.Contains(a, ":") && (err != nil || !ip.Is6()) {
 		return fmt.Errorf("address %q: ':' is only allowed in an IPv6 address; put the port in the port field", a)

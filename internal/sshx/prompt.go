@@ -39,5 +39,8 @@ type Question struct {
 type Prompter interface {
 	Interactive() bool
 	Prompt(q Question) ([]byte, error)
+	// ConfirmHostKey asks q (PromptHostKey) and is true only when the user confirmed exactly
+	// q.HostKey's fingerprint. Anything else, including an error, means "not trusted".
+	ConfirmHostKey(q Question) (bool, error)
 	Notice(msg string) // shows msg without asking anything
 }

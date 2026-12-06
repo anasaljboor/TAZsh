@@ -37,7 +37,22 @@ func (p termPrompter) Notice(msg string) {
 }
 
 // Prompt prints the question and reads one line; a secret line is read without echo.
-func (p termPrompter) Prompt(q *pb.PromptAsk) ([]byte, error) {
+// For a host key, "yes" confirms the fingerprint the question showed; anything else trusts nothing.
+func (p termPrompter) Prompt(q *pb.PromptAsk) (*pb.PromptAnswer, error) {
+	b, err := p.readAnswer(q)
+	if err != nil {
+		return nil, err
+	}
+	if q.GetKind() != pb.PromptKind_PROMPT_KIND_HOST_KEY {
+		return &pb.PromptAnswer{Answer: b}, nil
+	}
+	if string(b) != "yes" {
+		return &pb.PromptAnswer{}, nil
+	}
+	return &pb.PromptAnswer{ConfirmFingerprint: q.GetHostKey().GetFingerprint()}, nil
+}
+
+func (p termPrompter) readAnswer(q *pb.PromptAsk) ([]byte, error) {
 	if !p.Interactive() {
 		return nil, errNotInteractive
 	}

@@ -192,6 +192,12 @@ func (p pausedPrompter) Prompt(q Question) ([]byte, error) {
 	return p.Prompter.Prompt(q) //nolint:wrapcheck // the Prompter's error is passed through as is
 }
 
+func (p pausedPrompter) ConfirmHostKey(q Question) (bool, error) {
+	p.timer.Stop()
+	defer p.timer.Reset(p.d)
+	return p.Prompter.ConfirmHostKey(q) //nolint:wrapcheck // the Prompter's error is passed through as is
+}
+
 // keepAlive sends keepalive@openssh.com every interval; after 3 missed replies it closes the connection.
 func (c *Client) keepAlive(interval time.Duration) {
 	defer c.wg.Done()

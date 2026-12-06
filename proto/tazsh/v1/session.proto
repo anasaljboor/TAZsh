@@ -107,7 +107,7 @@ message SessionClosed {
 
 enum PromptKind {
   PROMPT_KIND_UNSPECIFIED = 0;
-  PROMPT_KIND_HOST_KEY = 1; // trust an unknown host key? answer "yes" to trust
+  PROMPT_KIND_HOST_KEY = 1; // trust an unknown host key? to trust, answer with confirm_fingerprint = host_key.fingerprint
   PROMPT_KIND_PASSPHRASE = 2;
   PROMPT_KIND_PASSWORD = 3;
   PROMPT_KIND_KEYBOARD_INTERACTIVE = 4;
@@ -135,6 +135,9 @@ message PromptAsk {
 message PromptAnswer {
   bytes answer = 1;
   bool cancel = 2; // the user declined to answer
+  // PROMPT_KIND_HOST_KEY: the fingerprint the user approves. The key is trusted only if it equals
+  // the PromptAsk's host_key.fingerprint; answer is ignored. Must be empty for other kinds.
+  string confirm_fingerprint = 3;
 }
 
 // Notice tells the user something without asking (e.g. a keyboard-interactive banner).
