@@ -80,6 +80,8 @@ func (a *App) Respond(promptID string, answer *pb.PromptAnswer) error {
 	misplaced := ok && p.kind != pb.PromptKind_PROMPT_KIND_HOST_KEY && answer.GetConfirmFingerprint() != ""
 	if ok && !misplaced {
 		delete(a.prompts, promptID)
+		// Sent under a.mu, so a session ending now drains and wipes it (never blocks: buffered, one sender).
+		p.ch <- answer
 	}
 	a.mu.Unlock()
 	switch {
@@ -90,7 +92,6 @@ func (a *App) Respond(promptID string, answer *pb.PromptAnswer) error {
 		clear(answer.GetAnswer())
 		return invalid("confirm_fingerprint", "prompt %q: confirm_fingerprint is only for host-key prompts", promptID)
 	}
-	p.ch <- answer
 	return nil
 }
 
@@ -411,19 +412,19 @@ func (p sshxPrompter) Prompt(q sshx.Question) ([]byte, error) {
 // ConfirmHostKey trusts only a confirm_fingerprint equal to the fingerprint asked about; answer bytes are ignored.
 func (p sshxPrompter) ConfirmHostKey(q sshx.Question) (bool, error) {
 	a := ask(q, p.sid)
+	fp := a.GetHostKey().GetFingerprint() // before the front end holds a: it may change the message
 	ans, err := p.answer(a)
 	if err != nil {
 		return false, err
 	}
 	clear(ans.GetAnswer())
-	fp := a.GetHostKey().GetFingerprint()
 	return fp != "" && subtle.ConstantTimeCompare([]byte(ans.GetConfirmFingerprint()), []byte(fp)) == 1, nil
 }
 
-// answer asks a; a cancelled answer is errPromptCancelled, and on any error the answer is wiped.
+// answer asks a; a cancelled or nil answer is errPromptCancelled, and on any error the answer is wiped.
 func (p sshxPrompter) answer(a *pb.PromptAsk) (*pb.PromptAnswer, error) {
 	ans, err := p.p.Prompt(a)
-	if err == nil && ans.GetCancel() {
+	if err == nil && (ans == nil || ans.GetCancel()) { // nil is not an empty password
 		err = errPromptCancelled
 	}
 	if err != nil {

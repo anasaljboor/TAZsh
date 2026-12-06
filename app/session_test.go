@@ -456,3 +456,40 @@ func TestRespondUnknownPromptClearsAnswer(t *testing.T) {
 		t.Errorf("answer kept: %q", ans.GetAnswer())
 	}
 }
+
+// A front end that rewrites the PromptAsk it was given cannot change the fingerprint being compared.
+func TestSessionHostKeyAskRewritten(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, false)
+	st.a.Subscribe(func(e *pb.Event) {
+		if q := e.GetPromptAsk(); q != nil {
+			q.HostKey.Fingerprint = "SHA256:forged"
+			if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{ConfirmFingerprint: "SHA256:forged"}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true})
+	if _, statErr := os.Stat(st.known); err == nil || err.Code != pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN || statErr == nil {
+		t.Fatalf("open: %v; known_hosts: %v", err, statErr)
+	}
+}
+
+// A nil answer is a cancel, not an empty password: the password is asked once, not tried empty three times.
+func TestRespondNilIsCancel(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}, Password: "pw"}, true)
+	asked := 0
+	st.a.Subscribe(func(e *pb.Event) {
+		if q := e.GetPromptAsk(); q != nil {
+			asked++
+			if err := st.a.Respond(q.GetPromptId(), nil); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true}); err == nil {
+		t.Fatal("logged in with a nil answer")
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times", asked)
+	}
+}
