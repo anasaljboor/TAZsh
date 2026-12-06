@@ -186,6 +186,7 @@ func connectError(name string, err error) *Error {
 	e := errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "connect %s: %s", name, cleanRemote(err.Error(), true, maxMultiLine))
 	var mm *sshx.HostKeyMismatchError
 	var auth *sshx.AuthError
+	var kf *sshx.KeyFileError
 	switch {
 	case errors.As(err, &mm):
 		e.Code = pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH
@@ -196,11 +197,14 @@ func connectError(name string, err error) *Error {
 		}
 	case errors.Is(err, sshx.ErrHostKeyUnknown):
 		e.Code = pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN
+	case errors.As(err, &kf):
+		e.Code, e.KeyFile = pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, &pb.KeyFile{Identity: kf.Identity, Path: kf.Path}
+		if kf.WrongPassphrase {
+			e.Code = pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG
+		}
 	case errors.As(err, &auth):
 		e.Code, e.Tried = pb.ErrorCode_ERROR_CODE_AUTH_FAILED, auth.Tried
 	}
-	// shortcut: key-file errors (missing file, wrong passphrase) stay UNAVAILABLE; give them AUTH_FAILED
-	// when a front end needs to tell them apart, without changing their text.
 	return e
 }
 

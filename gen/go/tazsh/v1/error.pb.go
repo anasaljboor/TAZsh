@@ -25,19 +25,21 @@ const (
 type ErrorCode int32
 
 const (
-	ErrorCode_ERROR_CODE_UNSPECIFIED       ErrorCode = 0
-	ErrorCode_ERROR_CODE_NOT_FOUND         ErrorCode = 1
-	ErrorCode_ERROR_CODE_AMBIGUOUS         ErrorCode = 2 // see candidates
-	ErrorCode_ERROR_CODE_INVALID_ARGUMENT  ErrorCode = 3 // see field
-	ErrorCode_ERROR_CODE_CONFLICT          ErrorCode = 4 // the catalog was saved since base_revision
-	ErrorCode_ERROR_CODE_IN_USE            ErrorCode = 5 // see dependants
-	ErrorCode_ERROR_CODE_NEWER_SCHEMA      ErrorCode = 6 // the database was written by a newer TAZsh
-	ErrorCode_ERROR_CODE_AUTH_FAILED       ErrorCode = 7 // see tried
-	ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH ErrorCode = 8 // see host_key_mismatch; never a prompt, never overridable
-	ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN  ErrorCode = 9 // unknown key and no one to ask, or the user said no
-	ErrorCode_ERROR_CODE_CONNECTION_LOST   ErrorCode = 10
-	ErrorCode_ERROR_CODE_UNAVAILABLE       ErrorCode = 11 // network: refused, timeout, DNS
-	ErrorCode_ERROR_CODE_INTERNAL          ErrorCode = 12
+	ErrorCode_ERROR_CODE_UNSPECIFIED          ErrorCode = 0
+	ErrorCode_ERROR_CODE_NOT_FOUND            ErrorCode = 1
+	ErrorCode_ERROR_CODE_AMBIGUOUS            ErrorCode = 2 // see candidates
+	ErrorCode_ERROR_CODE_INVALID_ARGUMENT     ErrorCode = 3 // see field
+	ErrorCode_ERROR_CODE_CONFLICT             ErrorCode = 4 // the catalog was saved since base_revision
+	ErrorCode_ERROR_CODE_IN_USE               ErrorCode = 5 // see dependants
+	ErrorCode_ERROR_CODE_NEWER_SCHEMA         ErrorCode = 6 // the database was written by a newer TAZsh
+	ErrorCode_ERROR_CODE_AUTH_FAILED          ErrorCode = 7 // see tried: the server refused every method tried
+	ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH    ErrorCode = 8 // see host_key_mismatch; never a prompt, never overridable
+	ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN     ErrorCode = 9 // unknown key and no one to ask, or the user said no
+	ErrorCode_ERROR_CODE_CONNECTION_LOST      ErrorCode = 10
+	ErrorCode_ERROR_CODE_UNAVAILABLE          ErrorCode = 11 // network: refused, timeout, DNS
+	ErrorCode_ERROR_CODE_INTERNAL             ErrorCode = 12
+	ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE  ErrorCode = 13 // see key_file: missing, unreadable, not a private key
+	ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG ErrorCode = 14 // see key_file: wrong passphrase after the allowed attempts
 )
 
 // Enum value maps for ErrorCode.
@@ -56,21 +58,25 @@ var (
 		10: "ERROR_CODE_CONNECTION_LOST",
 		11: "ERROR_CODE_UNAVAILABLE",
 		12: "ERROR_CODE_INTERNAL",
+		13: "ERROR_CODE_KEY_FILE_UNREADABLE",
+		14: "ERROR_CODE_KEY_PASSPHRASE_WRONG",
 	}
 	ErrorCode_value = map[string]int32{
-		"ERROR_CODE_UNSPECIFIED":       0,
-		"ERROR_CODE_NOT_FOUND":         1,
-		"ERROR_CODE_AMBIGUOUS":         2,
-		"ERROR_CODE_INVALID_ARGUMENT":  3,
-		"ERROR_CODE_CONFLICT":          4,
-		"ERROR_CODE_IN_USE":            5,
-		"ERROR_CODE_NEWER_SCHEMA":      6,
-		"ERROR_CODE_AUTH_FAILED":       7,
-		"ERROR_CODE_HOST_KEY_MISMATCH": 8,
-		"ERROR_CODE_HOST_KEY_UNKNOWN":  9,
-		"ERROR_CODE_CONNECTION_LOST":   10,
-		"ERROR_CODE_UNAVAILABLE":       11,
-		"ERROR_CODE_INTERNAL":          12,
+		"ERROR_CODE_UNSPECIFIED":          0,
+		"ERROR_CODE_NOT_FOUND":            1,
+		"ERROR_CODE_AMBIGUOUS":            2,
+		"ERROR_CODE_INVALID_ARGUMENT":     3,
+		"ERROR_CODE_CONFLICT":             4,
+		"ERROR_CODE_IN_USE":               5,
+		"ERROR_CODE_NEWER_SCHEMA":         6,
+		"ERROR_CODE_AUTH_FAILED":          7,
+		"ERROR_CODE_HOST_KEY_MISMATCH":    8,
+		"ERROR_CODE_HOST_KEY_UNKNOWN":     9,
+		"ERROR_CODE_CONNECTION_LOST":      10,
+		"ERROR_CODE_UNAVAILABLE":          11,
+		"ERROR_CODE_INTERNAL":             12,
+		"ERROR_CODE_KEY_FILE_UNREADABLE":  13,
+		"ERROR_CODE_KEY_PASSPHRASE_WRONG": 14,
 	}
 )
 
@@ -237,6 +243,59 @@ func (x *HostKeyMismatch) GetKnown() []*KnownKey {
 	return nil
 }
 
+// KeyFile is the identity whose key file could not be used. Never key material.
+type KeyFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Identity      string                 `protobuf:"bytes,1,opt,name=identity,proto3" json:"identity,omitempty"` // the identity's name
+	Path          string                 `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`         // the key file, "~/" expanded
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *KeyFile) Reset() {
+	*x = KeyFile{}
+	mi := &file_tazsh_v1_error_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *KeyFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*KeyFile) ProtoMessage() {}
+
+func (x *KeyFile) ProtoReflect() protoreflect.Message {
+	mi := &file_tazsh_v1_error_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use KeyFile.ProtoReflect.Descriptor instead.
+func (*KeyFile) Descriptor() ([]byte, []int) {
+	return file_tazsh_v1_error_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *KeyFile) GetIdentity() string {
+	if x != nil {
+		return x.Identity
+	}
+	return ""
+}
+
+func (x *KeyFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
 // Error is how every failure crosses the API: a stable code, a message for people, and details.
 // It never carries secrets or key material.
 type Error struct {
@@ -248,14 +307,15 @@ type Error struct {
 	Dependants      []string               `protobuf:"bytes,5,rep,name=dependants,proto3" json:"dependants,omitempty"` // IN_USE: "host acme / prod / db-1", "group acme"
 	Tried           []string               `protobuf:"bytes,6,rep,name=tried,proto3" json:"tried,omitempty"`           // AUTH_FAILED: methods tried, e.g. "ssh-agent", "key ~/.ssh/id (identity deploy)"
 	HostKeyMismatch *HostKeyMismatch       `protobuf:"bytes,7,opt,name=host_key_mismatch,json=hostKeyMismatch,proto3" json:"host_key_mismatch,omitempty"`
-	Warnings        []*Warning             `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"` // what the request raised before it failed, e.g. a key path that does not exist
+	Warnings        []*Warning             `protobuf:"bytes,8,rep,name=warnings,proto3" json:"warnings,omitempty"`              // what the request raised before it failed, e.g. a key path that does not exist
+	KeyFile         *KeyFile               `protobuf:"bytes,9,opt,name=key_file,json=keyFile,proto3" json:"key_file,omitempty"` // KEY_FILE_UNREADABLE, KEY_PASSPHRASE_WRONG
 	unknownFields   protoimpl.UnknownFields
 	sizeCache       protoimpl.SizeCache
 }
 
 func (x *Error) Reset() {
 	*x = Error{}
-	mi := &file_tazsh_v1_error_proto_msgTypes[2]
+	mi := &file_tazsh_v1_error_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -267,7 +327,7 @@ func (x *Error) String() string {
 func (*Error) ProtoMessage() {}
 
 func (x *Error) ProtoReflect() protoreflect.Message {
-	mi := &file_tazsh_v1_error_proto_msgTypes[2]
+	mi := &file_tazsh_v1_error_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -280,7 +340,7 @@ func (x *Error) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Error.ProtoReflect.Descriptor instead.
 func (*Error) Descriptor() ([]byte, []int) {
-	return file_tazsh_v1_error_proto_rawDescGZIP(), []int{2}
+	return file_tazsh_v1_error_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Error) GetCode() ErrorCode {
@@ -339,6 +399,13 @@ func (x *Error) GetWarnings() []*Warning {
 	return nil
 }
 
+func (x *Error) GetKeyFile() *KeyFile {
+	if x != nil {
+		return x.KeyFile
+	}
+	return nil
+}
+
 var File_tazsh_v1_error_proto protoreflect.FileDescriptor
 
 const file_tazsh_v1_error_proto_rawDesc = "" +
@@ -353,7 +420,10 @@ const file_tazsh_v1_error_proto_rawDesc = "" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
 	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\x12(\n" +
-	"\x05known\x18\x04 \x03(\v2\x12.tazsh.v1.KnownKeyR\x05known\"\xac\x02\n" +
+	"\x05known\x18\x04 \x03(\v2\x12.tazsh.v1.KnownKeyR\x05known\"9\n" +
+	"\aKeyFile\x12\x1a\n" +
+	"\bidentity\x18\x01 \x01(\tR\bidentity\x12\x12\n" +
+	"\x04path\x18\x02 \x01(\tR\x04path\"\xda\x02\n" +
 	"\x05Error\x12'\n" +
 	"\x04code\x18\x01 \x01(\x0e2\x13.tazsh.v1.ErrorCodeR\x04code\x12\x18\n" +
 	"\amessage\x18\x02 \x01(\tR\amessage\x12\x1e\n" +
@@ -366,7 +436,8 @@ const file_tazsh_v1_error_proto_rawDesc = "" +
 	"dependants\x12\x14\n" +
 	"\x05tried\x18\x06 \x03(\tR\x05tried\x12E\n" +
 	"\x11host_key_mismatch\x18\a \x01(\v2\x19.tazsh.v1.HostKeyMismatchR\x0fhostKeyMismatch\x12-\n" +
-	"\bwarnings\x18\b \x03(\v2\x11.tazsh.v1.WarningR\bwarnings*\xfd\x02\n" +
+	"\bwarnings\x18\b \x03(\v2\x11.tazsh.v1.WarningR\bwarnings\x12,\n" +
+	"\bkey_file\x18\t \x01(\v2\x11.tazsh.v1.KeyFileR\akeyFile*\xc6\x03\n" +
 	"\tErrorCode\x12\x1a\n" +
 	"\x16ERROR_CODE_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14ERROR_CODE_NOT_FOUND\x10\x01\x12\x18\n" +
@@ -381,7 +452,9 @@ const file_tazsh_v1_error_proto_rawDesc = "" +
 	"\x1aERROR_CODE_CONNECTION_LOST\x10\n" +
 	"\x12\x1a\n" +
 	"\x16ERROR_CODE_UNAVAILABLE\x10\v\x12\x17\n" +
-	"\x13ERROR_CODE_INTERNAL\x10\fB6Z4github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1b\x06proto3"
+	"\x13ERROR_CODE_INTERNAL\x10\f\x12\"\n" +
+	"\x1eERROR_CODE_KEY_FILE_UNREADABLE\x10\r\x12#\n" +
+	"\x1fERROR_CODE_KEY_PASSPHRASE_WRONG\x10\x0eB6Z4github.com/anasaljboor/tazsh/gen/go/tazsh/v1;tazshv1b\x06proto3"
 
 var (
 	file_tazsh_v1_error_proto_rawDescOnce sync.Once
@@ -396,24 +469,26 @@ func file_tazsh_v1_error_proto_rawDescGZIP() []byte {
 }
 
 var file_tazsh_v1_error_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_tazsh_v1_error_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
+var file_tazsh_v1_error_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
 var file_tazsh_v1_error_proto_goTypes = []any{
 	(ErrorCode)(0),          // 0: tazsh.v1.ErrorCode
 	(*KnownKey)(nil),        // 1: tazsh.v1.KnownKey
 	(*HostKeyMismatch)(nil), // 2: tazsh.v1.HostKeyMismatch
-	(*Error)(nil),           // 3: tazsh.v1.Error
-	(*Warning)(nil),         // 4: tazsh.v1.Warning
+	(*KeyFile)(nil),         // 3: tazsh.v1.KeyFile
+	(*Error)(nil),           // 4: tazsh.v1.Error
+	(*Warning)(nil),         // 5: tazsh.v1.Warning
 }
 var file_tazsh_v1_error_proto_depIdxs = []int32{
 	1, // 0: tazsh.v1.HostKeyMismatch.known:type_name -> tazsh.v1.KnownKey
 	0, // 1: tazsh.v1.Error.code:type_name -> tazsh.v1.ErrorCode
 	2, // 2: tazsh.v1.Error.host_key_mismatch:type_name -> tazsh.v1.HostKeyMismatch
-	4, // 3: tazsh.v1.Error.warnings:type_name -> tazsh.v1.Warning
-	4, // [4:4] is the sub-list for method output_type
-	4, // [4:4] is the sub-list for method input_type
-	4, // [4:4] is the sub-list for extension type_name
-	4, // [4:4] is the sub-list for extension extendee
-	0, // [0:4] is the sub-list for field type_name
+	5, // 3: tazsh.v1.Error.warnings:type_name -> tazsh.v1.Warning
+	3, // 4: tazsh.v1.Error.key_file:type_name -> tazsh.v1.KeyFile
+	5, // [5:5] is the sub-list for method output_type
+	5, // [5:5] is the sub-list for method input_type
+	5, // [5:5] is the sub-list for extension type_name
+	5, // [5:5] is the sub-list for extension extendee
+	0, // [0:5] is the sub-list for field type_name
 }
 
 func init() { file_tazsh_v1_error_proto_init() }
@@ -428,7 +503,7 @@ func file_tazsh_v1_error_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tazsh_v1_error_proto_rawDesc), len(file_tazsh_v1_error_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   3,
+			NumMessages:   4,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

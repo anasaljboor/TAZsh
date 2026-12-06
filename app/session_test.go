@@ -493,3 +493,65 @@ func TestRespondNilIsCancel(t *testing.T) {
 		t.Errorf("asked %d times", asked)
 	}
 }
+
+// A key file TAZsh cannot use is the user's to fix, not the server refusing: its own codes, same text.
+func TestSessionKeyFileErrors(t *testing.T) {
+	encrypted := func(t *testing.T, dir string) string {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("right"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "id_enc")
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tt := range []struct {
+		name string
+		key  func(t *testing.T, st *sshTest) string
+		code pb.ErrorCode
+		text string // the end of the message, as the CLI has always printed it
+	}{
+		{"missing", func(t *testing.T, st *sshTest) string { return st.keyFile + ".gone" },
+			pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": key file %s does not exist`},
+		{"public key", func(t *testing.T, st *sshTest) string {
+			pub := st.keyFile + ".pub"
+			if err := os.WriteFile(pub, ssh.MarshalAuthorizedKey(sshxtest.NewSigner(t).PublicKey()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return pub
+		}, pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": %s is not a private key TAZsh can read`},
+		{"directory", func(t *testing.T, st *sshTest) string { return t.TempDir() },
+			pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": read key file %s: read %[1]s: is a directory`},
+		{"wrong passphrase", func(t *testing.T, st *sshTest) string { return encrypted(t, t.TempDir()) },
+			pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG, `identity "k": wrong passphrase for %s (3 attempts)`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := serve(t, sshxtest.Options{}, true)
+			path := tt.key(t, st)
+			must(st.a.EditIdentity(ctx, &pb.EditIdentityRequest{IdentityRef: "k", Patch: &pb.IdentityPatch{KeyRef: ptr(path)}}))(t)
+			asked := 0
+			st.a.Subscribe(func(e *pb.Event) {
+				if q := e.GetPromptAsk(); q != nil {
+					asked++
+					if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{Answer: []byte("wrong")}); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Interactive: true})
+			if err == nil || err.Code != tt.code || !strings.HasSuffix(err.Message, ": "+fmt.Sprintf(tt.text, path)) ||
+				!proto.Equal(err.KeyFile, &pb.KeyFile{Identity: "k", Path: path}) {
+				t.Fatalf("open: %v (%v, %v)", err, err.Code, err.KeyFile)
+			}
+			if tt.code == pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG && asked != 3 {
+				t.Errorf("asked %d times", asked)
+			}
+		})
+	}
+}
