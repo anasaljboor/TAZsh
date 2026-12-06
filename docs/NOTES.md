@@ -111,7 +111,7 @@ Choices made inside the spec:
 in 008 with the core fixes it needs (private-file ACLs, the OpenSSH agent named pipe, CLI resize polling, LF line endings),
 a "Connect to PROD?" dialog with Cancel as the default, and TypeScript types generated from `proto/` (protobuf-es).
 Frontend dependencies, go-winio and npm registry access are approved by merging the spec PR.
-Spotted while reading: `ARCHITECTURE.md` titles the vault section "spec 010" but its roadmap lists the vault as 011.
+Spotted while reading: `ARCHITECTURE.md` titles the vault section "spec 010" but its roadmap lists the vault as 011. Resolved 2026-12-06 in this PR: the roadmap table was right; ARCHITECTURE.md headings fixed to vault 011, sync 014–015, workspace 012.
 
 ### 2026-12-06 — spec 007b on `feat/007b-sanitise`, `-hostkey-confirm`, `-key-errors`, `-proto-check` (stacked)
 
