@@ -38,6 +38,8 @@ func TestCleanRemote(t *testing.T) {
 		{"bad\xffutf8", "bad�utf8", false},
 		{"abc\u202edef", "abcdef", false},
 		{"nul\x00del\x7f", "nuldel", false},
+		{"one\u2028two\u2029three", "one two three", false}, // line and paragraph separators break lines in a GUI
+		{"one\u2028two\u2029three", "one\ntwo\nthree", true},
 	} {
 		if got := cleanRemote(tt.in, tt.multiline, maxMultiLine); got != tt.want {
 			t.Errorf("cleanRemote(%q, %v) = %q, want %q", tt.in, tt.multiline, got, tt.want)
@@ -111,7 +113,7 @@ func TestRemoteTextSanitised(t *testing.T) {
 			t.Fatal(err)
 		}
 		st.until(t, isClosed)
-		if len(asked) != 1 || len(notices) != 1 || !strings.Contains(notices[0], "Read this") || !strings.Contains(notices[0], "\nline two") {
+		if len(asked) != 1 || len(notices) != 1 || !strings.Contains(notices[0], "Read this") || !strings.Contains(notices[0], "\n(deploy@db-1) line two") {
 			t.Fatalf("asked %q, notices %q", asked, notices)
 		}
 		noEscapes(t, "question", asked[0])

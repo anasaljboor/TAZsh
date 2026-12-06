@@ -14,7 +14,7 @@ const (
 )
 
 // cleanRemote makes text a remote server wrote safe to show: valid UTF-8, no control or format characters,
-// no ANSI/OSC escape sequences, tabs as spaces, newlines only when multiline, at most limit bytes.
+// no ANSI/OSC escape sequences, tabs as spaces, newlines (and U+2028/U+2029) only when multiline, at most limit bytes.
 // Every string from a server goes through it before it reaches an event, error or response.
 func cleanRemote(s string, multiline bool, limit int) string {
 	rs := []rune(strings.ToValidUTF8(s, "�"))
@@ -23,9 +23,9 @@ func cleanRemote(s string, multiline bool, limit int) string {
 		switch r := rs[i]; {
 		case r == 0x1b || r == 0x90 || r == 0x98 || r == 0x9b || r == 0x9d || r == 0x9e || r == 0x9f:
 			i = escapeEnd(rs, i)
-		case r == '\n' && multiline:
+		case (r == '\n' || r == '\u2028' || r == '\u2029') && multiline: // U+2028/9 break lines in a GUI too
 			b.WriteByte('\n')
-		case r == '\n' || r == '\t':
+		case r == '\n' || r == '\u2028' || r == '\u2029' || r == '\t':
 			b.WriteByte(' ')
 		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r): // Cf: e.g. U+202E, which reverses the text after it
 		default:
