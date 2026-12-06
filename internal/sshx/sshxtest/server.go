@@ -39,6 +39,7 @@ type Options struct {
 	HostKeys          []ssh.Signer    // default: one fresh ed25519 key
 	Shell             glider.Handler  // handler for sessions without a command
 	Requests          map[string]glider.RequestHandler
+	Channels          map[string]glider.ChannelHandler // replaces the default channel handlers
 }
 
 func New(t testing.TB, o Options) *Server {
@@ -129,6 +130,9 @@ func New(t testing.TB, o Options) *Server {
 			"session":      glider.DefaultSessionHandler,
 			"direct-tcpip": glider.DirectTCPIPHandler,
 		}
+	}
+	if o.Channels != nil {
+		srv.ChannelHandlers = o.Channels
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {

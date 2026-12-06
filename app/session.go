@@ -169,12 +169,13 @@ func (a *App) hostKeys() (*sshx.HostKeys, error) {
 
 // connectError is a failed connect with the code a front end acts on; the message is the CLI's.
 func connectError(name string, err error) *Error {
-	e := errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "connect %s: %v", name, err)
+	e := errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "connect %s: %s", name, cleanRemote(err.Error(), true, maxMultiLine))
 	var mm *sshx.HostKeyMismatchError
 	var auth *sshx.AuthError
 	switch {
 	case errors.As(err, &mm):
 		e.Code = pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH
+		e.Message = fmt.Sprintf("connect %s: %v", name, err) // TAZsh's own text and known_hosts lines, never cut
 		e.Mismatch = &pb.HostKeyMismatch{Host: mm.Host, Type: mm.Type, Fingerprint: mm.Fingerprint}
 		for _, k := range mm.Known {
 			e.Mismatch.Known = append(e.Mismatch.Known, &pb.KnownKey{File: k.File, Line: i32(k.Line), Type: k.Type, Fingerprint: k.Fingerprint})
@@ -199,14 +200,14 @@ func closed(id, name string, code int, err error, closing bool) *pb.SessionClose
 	case err == nil:
 		c.Reason = pb.CloseReason_CLOSE_REASON_EXITED
 	case errors.As(err, &sig):
-		c.Reason, c.Signal = pb.CloseReason_CLOSE_REASON_SIGNALED, sig.Signal
-		c.Error = errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "%v", err).Proto()
+		c.Reason, c.Signal = pb.CloseReason_CLOSE_REASON_SIGNALED, cleanRemote(sig.Signal, false, maxSignal)
+		c.Error = errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "%v", &sshx.SignalError{Signal: c.Signal}).Proto()
 	case errors.Is(err, sshx.ErrConnectionLost):
 		c.Reason = pb.CloseReason_CLOSE_REASON_CONNECTION_LOST
 		c.Error = errorf(pb.ErrorCode_ERROR_CODE_CONNECTION_LOST, "connection to %s lost", name).Proto()
 	default:
-		c.Reason = pb.CloseReason_CLOSE_REASON_FAILED
-		c.Error = errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "%v", err).Proto()
+		c.Reason = pb.CloseReason_CLOSE_REASON_FAILED // e.g. the server refused the session, in its own words
+		c.Error = errorf(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, "%s", cleanRemote(err.Error(), true, maxMultiLine)).Proto()
 	}
 	return c
 }
@@ -337,7 +338,7 @@ type eventPrompter struct {
 func (p *eventPrompter) Interactive() bool { return p.interactive }
 
 func (p *eventPrompter) Notice(msg string) {
-	p.a.emit(&pb.Event{Event: &pb.Event_Notice{Notice: &pb.Notice{SessionId: p.sid, Message: msg}}})
+	p.a.emit(&pb.Event{Event: &pb.Event_Notice{Notice: &pb.Notice{SessionId: p.sid, Message: cleanRemote(msg, true, maxMultiLine)}}})
 }
 
 func (p *eventPrompter) Prompt(q sshx.Question) ([]byte, error) {
@@ -374,7 +375,7 @@ type inProcess struct {
 }
 
 func (p inProcess) Interactive() bool { return p.p.Interactive() }
-func (p inProcess) Notice(msg string) { p.p.Notice(msg) }
+func (p inProcess) Notice(msg string) { p.p.Notice(cleanRemote(msg, true, maxMultiLine)) }
 func (p inProcess) Prompt(q sshx.Question) ([]byte, error) {
 	return p.p.Prompt(ask(q, p.sid)) //nolint:wrapcheck // the front end's error is passed through as is
 }
@@ -388,6 +389,9 @@ var promptKinds = map[sshx.PromptKind]pb.PromptKind{
 
 func ask(q sshx.Question, sid string) *pb.PromptAsk {
 	a := &pb.PromptAsk{SessionId: sid, Kind: promptKinds[q.Kind], Message: q.Message, Secret: q.Secret}
+	if q.Kind == sshx.PromptKeyboardInteractive { // the server's question; the other kinds are TAZsh's text
+		a.Message = cleanRemote(q.Message, false, maxLine)
+	}
 	if k := q.HostKey; k != nil {
 		a.HostKey = &pb.HostKey{Host: k.Host, Type: k.Type, Fingerprint: k.Fingerprint}
 	}
