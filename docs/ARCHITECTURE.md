@@ -69,9 +69,30 @@ Respond(promptID string, answer []byte)                // answers to host-key / 
 
 - Requests, responses and events are **Protocol Buffers messages** defined once in `proto/`; types are generated for Go, TypeScript, Kotlin and Swift.
 - Why message-based: the bridge to each platform stays 3–5 functions, so the bridging technology can be swapped without touching features.
-- Errors carry a stable code (`not_found`, `ambiguous`, `auth_failed`, `host_key_mismatch`, `conflict`, …) plus a human message.
+- Errors carry a stable code (`not_found`, `ambiguous`, `auth_failed`, `key_file_unreadable`, `key_passphrase_wrong`, `host_key_mismatch`, `conflict`, …) plus a human message.
 - Versioning: fields are only added, never renumbered; old clients ignore what they do not know.
-- Prompts are events with an ID; the front end shows a dialog and answers with `Respond`. A host-key **mismatch** is never a prompt: it is a terminal error with no "continue".
+- Prompts are events with a random ID; the front end shows a dialog and answers with `Respond` (host-key prompts with a typed, fingerprint-bound confirmation, see "Untrusted input and prompts"). A host-key **mismatch** is never a prompt: it is a terminal error with no "continue".
+
+## Untrusted input and prompts
+
+- **Everything that comes from a remote server is untrusted text:** exit-signal names, exit messages, keyboard-interactive
+  names, instructions and questions, notices and banners. `app/` sanitises it once, before it reaches any front end:
+  control characters and escape sequences removed (newlines kept where a message is multi-line), length capped.
+  Front ends still render it as text, never as HTML.
+- **Host-key trust is a typed confirmation, not free text.** A host-key prompt is answered with a confirmation that names
+  the fingerprint it approves; `app/` trusts the key only if that fingerprint equals the one asked about. Text answers are
+  ignored for host-key prompts. A mismatch or revoked key is never a prompt.
+- **Prompt IDs are random** (not sequential), so a prompt can only be answered by whoever received the question.
+- **Errors say what to fix.** Local credential problems have their own codes (`KEY_FILE_UNREADABLE`, `KEY_PASSPHRASE_WRONG`),
+  separate from the server refusing (`AUTH_FAILED`), so a GUI can offer "Choose key…" or "Try the passphrase again".
+  Codes classify; message text stays stable.
+
+## Contract compatibility
+
+- The protobuf contract (`proto/tazsh/v1`) only changes compatibly: fields and enum values are added, never removed, renamed,
+  renumbered or retyped; removed numbers are `reserved`.
+- CI runs `buf breaking` against `main` on every PR (full git history in the checkout); `make proto-check` runs it locally.
+- An incompatible change means a new package (`tazsh.v2`) served alongside v1, never an edit in place.
 
 ## Platform bridges
 
@@ -178,6 +199,7 @@ One repository for everything, so the core, the contract and every front end cha
 |---|---|
 | 001–006, 005b | done: catalog, inheritance, storage, import, CLI management, connect, TUI |
 | 007 | `app/` API + protobuf contract; CLI and TUI moved onto it (no visible change) |
+| 007b | Contract hardening: untrusted text, typed host-key confirmation, credential error codes, buf breaking in CI |
 | 008 | Desktop slice: Wails window, group sidebar, one xterm.js tab through a jump host, prompts as dialogs |
 | 009 | Tabs, splits, group overview and host cards, details drawer, PROD tab styling |
 | 010 | Edit hosts, groups, identities in the GUI; command palette |
@@ -197,6 +219,8 @@ One repository for everything, so the core, the contract and every front end cha
 | 2026-12-05 | Desktop frontend: Svelte + TypeScript |
 | 2026-12-05 | Desktop targets: macOS, Linux and Windows from the first GUI release |
 | 2026-12-05 | Mobile: Android and iOS together via Compose Multiplatform |
+| 2026-12-06 | Remote text sanitised in app/; fingerprint-bound host-key confirmation; random prompt IDs; local credential error codes |
+| 2026-12-06 | Contract changes only compatibly; buf breaking in CI; incompatible changes go to tazsh.v2 |
 
 ## Open questions
 
