@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/user"
 	"runtime"
 	"sync"
 
@@ -41,6 +42,14 @@ func (OSPaths) AgentSocket() string {
 		return p
 	}
 	return `\\.\pipe\openssh-ssh-agent`
+}
+
+// User is the login name the defaults fall back to.
+func (OSPaths) User() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return os.Getenv("USER")
 }
 
 // Options are the platform services an App runs on.

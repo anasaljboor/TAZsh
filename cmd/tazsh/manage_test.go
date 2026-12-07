@@ -86,7 +86,7 @@ func TestHostShow(t *testing.T) {
 
 	ok(t, "host", "mv", "db-1", "--top")
 	got := show(t, "db-1")
-	for _, want := range []string{"db-1   (ID)\n", "  env       -\n", "  identity  -\n", "  user      " + osUser()} {
+	for _, want := range []string{"db-1   (ID)\n", "  env       -\n", "  identity  -\n", "  user      " + app.OSPaths{}.User()} {
 		if !strings.Contains(got, want) {
 			t.Errorf("after mv --top, lacks %q:\n%s", want, got)
 		}
