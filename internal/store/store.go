@@ -158,8 +158,9 @@ func prepareDir(dir string) error {
 	return private.Check(dir, fi) //nolint:wrapcheck // its message names the directory and the fix
 }
 
-// prepareFile creates the file private to the user, checks that an existing one is a regular
-// file you own and is SQLite, and tightens looser permissions on unix. It never writes file contents.
+// prepareFile creates the file private to the user and checks that an existing one is a regular file
+// you own, that others cannot write to, and is SQLite; on unix it removes others' read access.
+// It never writes file contents.
 func prepareFile(path string) error {
 	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
 		return fmt.Errorf("open %s: not a regular file (a symlink?); it was left untouched", path)
