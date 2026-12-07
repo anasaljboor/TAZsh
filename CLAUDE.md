@@ -10,7 +10,7 @@ Go module: `github.com/anasaljboor/tazsh`. Binary: `tazsh`.
 
 ## Stack
 
-- Go (latest stable), no CGO unless explicitly approved
+- Go (latest stable). No CGO, except in gui/ (Wails needs it on macOS and Linux); approved 2026-12-07, see docs/decisions/.
 - SSH: `golang.org/x/crypto/ssh` (+ `x/crypto/ssh/agent`, `x/crypto/ssh/knownhosts`)
 - SFTP: `github.com/pkg/sftp` (later)
 - Local shell: `github.com/creack/pty`

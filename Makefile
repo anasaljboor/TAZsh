@@ -4,7 +4,7 @@ GOSEC         := go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
-.PHONY: test lint sec e2e run proto proto-check gui gui-dev gui-frontend gui-test gui-lint gui-sec
+.PHONY: test lint sec nocgo e2e run proto proto-check gui gui-dev gui-frontend gui-test gui-lint gui-sec
 
 test:
 	go test -race ./...
@@ -16,6 +16,15 @@ lint:
 sec:
 	$(GOSEC) -quiet -exclude-generated ./...
 	$(GOVULNCHECK) ./...
+
+# The core stays cgo-free; only gui/ uses cgo (docs/decisions/2026-12-07-cgo-for-gui.md). Two checks, because
+# a cgo-off build alone passes when a file importing "C" is simply left out of it:
+# no package outside gui/, dependencies included, has cgo files; and the core builds and tests with cgo off.
+nocgo:
+	@bad=$$(CGO_ENABLED=1 go list -tags e2e -deps -test -f '{{if and .CgoFiles (not .Standard)}}{{.ImportPath}}{{end}}' ./...); \
+		if [ -n "$$bad" ]; then echo "cgo outside gui/ (docs/decisions/2026-12-07-cgo-for-gui.md):"; echo "$$bad"; exit 1; fi
+	CGO_ENABLED=0 go build ./...
+	CGO_ENABLED=0 go test ./cmd/... ./app/... ./internal/... ./gen/...
 
 COMPOSE := docker compose -f e2e/docker-compose.yml
 

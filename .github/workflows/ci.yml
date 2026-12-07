@@ -30,6 +30,8 @@ jobs:
           cache: npm
           cache-dependency-path: gui/frontend/package-lock.json
       - run: make test lint sec
+      - name: the core builds and tests without cgo (only gui/ may use it)
+        run: make nocgo
       - name: contract is compatible with main
         # a PR checkout has no local main branch; buf's '.git#branch=main' needs one
         run: |
@@ -62,6 +64,8 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
       - run: make gui gui-lint gui-test gui-sec
+        env:
+          CGO_ENABLED: 1 # Wails' WebKit (macOS) and WebKitGTK (Linux) bindings
 
   e2e:
     runs-on: ubuntu-latest # macOS runners have no Docker

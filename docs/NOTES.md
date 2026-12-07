@@ -176,6 +176,8 @@ Choices made inside the spec:
   GTK 4 / WebKitGTK 6.0 headers on Linux, WebKit on macOS; one module would make the core's `make test lint sec` need
   them on every runner. The gui module is linted, gosec'd and govulncheck'd by `make gui-lint gui-sec` in the `gui` job.
   Its Go packages are listed by name, not `./...`: `gui/frontend/node_modules` contains Go files.
+  CGO for `gui/` only was approved on 2026-12-07: `docs/decisions/2026-12-07-cgo-for-gui.md`; `make nocgo` (CI, three
+  platforms) keeps the core cgo-free.
 - **Wails v3.0.0**, the latest v3.0.x as the spec says; v3.1.0 is out too. Moving to it is a one-line change, later.
 - **TypeScript 6.0.3**, not 7: typescript-eslint (`<6.1`) and svelte-check (`^5 || ^6`) do not support 7 yet.
 - **Playwright runs in the installed Chrome** (`channel: "chrome"`; all three runners have it). Its own browsers come
