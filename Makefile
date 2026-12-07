@@ -30,14 +30,18 @@ COMPOSE := docker compose -f e2e/docker-compose.yml
 
 # Fresh key per run, then fresh containers (down -v, so no old authorized_keys survives),
 # a wait until sshd answers (the healthcheck passes before it does), tests, and teardown even when tests fail.
+# The image is pulled once before up: both services use it, and two parallel pulls of it once hung CI with every
+# layer pulled and no container started. up is bounded (60 s) and cleans up when it fails; a hung test panics after
+# 5 min with every goroutine's stack.
 e2e:
 	mkdir -p e2e/testdata && rm -f e2e/testdata/id_ed25519 e2e/testdata/id_ed25519.pub
 	ssh-keygen -q -t ed25519 -N '' -C tazsh-e2e -f e2e/testdata/id_ed25519
 	$(COMPOSE) down -v
-	$(COMPOSE) up -d --wait
+	for img in $$($(COMPOSE) config --images | sort -u); do docker pull --quiet "$$img" || exit 1; done
+	$(COMPOSE) up -d --wait --wait-timeout 60 || { $(COMPOSE) logs; $(COMPOSE) down -v; exit 1; }
 	for i in $$(seq 30); do ssh-keyscan -T 2 -p 22220 127.0.0.1 2>/dev/null | grep -q . && exit 0; sleep 1; done; \
 		echo "bastion sshd did not answer within 30s"; $(COMPOSE) down -v; exit 1
-	cd e2e && go test -tags e2e -count=1 -v ./... ; status=$$?; cd .. && $(COMPOSE) down -v; exit $$status
+	cd e2e && go test -tags e2e -count=1 -timeout 5m -v ./... ; status=$$?; cd .. && $(COMPOSE) down -v; exit $$status
 
 # Generated code is committed; CI fails when this changes it. The frontend's protobuf-es plugin
 # comes from gui/frontend/node_modules (buf.gen.yaml).

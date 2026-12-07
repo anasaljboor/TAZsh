@@ -188,6 +188,8 @@ Choices made inside the spec:
 - `make proto` now needs `gui/frontend/node_modules` (the protobuf-es plugin); the Makefile runs `npm ci` when the
   lock file changes, and the `check` job installs Node.
 - macOS builds set the deployment target to 13.0 (what Go 1.26 targets), so the linker does not warn on every cgo object.
+- CI e2e once hung in `docker compose up --wait` (both services pulled the same image at once; no container started):
+  `make e2e` now pulls the image once first, bounds `up` (60 s, then logs and `down -v`) and `go test` (5 min), and every CI job has `timeout-minutes`.
 
 Open question for part 4 (not blocking part 2): Vitest component tests for the sidebar and dialogs need a DOM.
 `jsdom` or `happy-dom` (dev only), or Vitest browser mode (`@vitest/browser-playwright`, in the installed Chrome).

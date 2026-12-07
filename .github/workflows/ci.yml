@@ -14,6 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20 # usually 4-6 min; includes make nocgo
     defaults:
       run:
         shell: bash # Git Bash on Windows: the same make steps, and the sh the in-process test server runs
@@ -46,6 +47,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest] # WebView2 is part of the Windows image
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20 # usually 1-6 min
     defaults:
       run:
         shell: bash
@@ -69,6 +71,7 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest # macOS runners have no Docker
+    timeout-minutes: 15 # usually under 1 min; make e2e bounds compose up (60 s) and go test (5 min) itself
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
