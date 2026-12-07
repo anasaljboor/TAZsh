@@ -26,6 +26,7 @@ linters:
           files:
             - "**/cmd/**"
             - "**/internal/tui/**"
+            - "**/gui/**"
           deny:
             - pkg: github.com/anasaljboor/tazsh/internal/core
               desc: front ends use app/, not the domain

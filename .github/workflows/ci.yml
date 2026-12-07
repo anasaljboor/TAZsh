@@ -14,6 +14,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20 # usually 4-6 min; includes make nocgo
     defaults:
       run:
         shell: bash # Git Bash on Windows: the same make steps, and the sh the in-process test server runs
@@ -24,17 +25,53 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4 # make proto runs protobuf-es (gui/frontend) too
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
       - run: make test lint sec
+      - name: the core builds and tests without cgo (only gui/ may use it)
+        run: make nocgo
       - name: contract is compatible with main
         # a PR checkout has no local main branch; buf's '.git#branch=main' needs one
         run: |
           git show-ref --verify --quiet refs/heads/main || git branch main origin/main
           make proto-check
       - name: generated code is up to date
-        run: make proto && git add -N gen && git diff --exit-code -- gen
+        run: make proto && git add -N gen gui/frontend/src/gen && git diff --exit-code -- gen gui/frontend/src/gen
+
+  gui:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest] # WebView2 is part of the Windows image
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20 # usually 1-6 min
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: gui/go.mod
+          cache-dependency-path: gui/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
+      - name: WebKitGTK (Wails v3 builds against GTK 4 and WebKitGTK 6.0)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libwebkitgtk-6.0-dev
+      - run: make gui gui-lint gui-test gui-sec
+        env:
+          CGO_ENABLED: 1 # Wails' WebKit (macOS) and WebKitGTK (Linux) bindings
 
   e2e:
     runs-on: ubuntu-latest # macOS runners have no Docker
+    timeout-minutes: 15 # usually under 1 min; make e2e bounds compose up (60 s) and go test (5 min) itself
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
