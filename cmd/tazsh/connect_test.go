@@ -31,7 +31,9 @@ import (
 func sshHost(t *testing.T, shell glider.Handler) (*sshxtest.Server, string) {
 	t.Helper()
 	h := home(t)
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows: never the real ~\.ssh
 	t.Setenv("SSH_AUTH_SOCK", "")
 	t.Setenv("NO_COLOR", "")
 
@@ -101,8 +103,13 @@ func TestConnectDryRunJumpChain(t *testing.T) {
 	if !strings.HasPrefix(out, "you → bastion (jump@10.0.0.1:22) → Prod / db-1 (deploy@") {
 		t.Errorf("dry run:\n%s", out)
 	}
-	if !strings.Contains(out, "  bastion: nothing") {
-		t.Errorf("bastion has no auth to try:\n%s", out)
+	// With SSH_AUTH_SOCK unset, Windows tries the OpenSSH agent's pipe (skipped when the service is not running).
+	want := "  bastion: nothing"
+	if runtime.GOOS == "windows" {
+		want = "  bastion: ssh-agent\n"
+	}
+	if !strings.Contains(out, want) {
+		t.Errorf("bastion auth, want %q:\n%s", want, out)
 	}
 }
 

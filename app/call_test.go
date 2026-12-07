@@ -224,5 +224,6 @@ func TestCloseLeavesNoGoroutines(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
-	t.Errorf("goroutines: %d before, %d after Close", before, runtime.NumGoroutine())
+	buf := make([]byte, 1<<16)
+	t.Errorf("goroutines: %d before, %d after Close:\n%s", before, runtime.NumGoroutine(), buf[:runtime.Stack(buf, true)])
 }

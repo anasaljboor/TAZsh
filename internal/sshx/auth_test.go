@@ -68,6 +68,7 @@ func TestKeyFile(t *testing.T) {
 func TestKeyFileTildeExpanded(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	id, s, _ := keyFile(t, home, "k", "")
 	id.KeyRef = "~/k"
 	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
