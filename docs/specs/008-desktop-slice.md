@@ -42,9 +42,8 @@ in dialogs, then a shell opens in the tab, resizes with the window, and the tab 
 
 ## Decisions (owner, 2026-12-06)
 
-1. **Wails v3**, pinned to one exact version (Go module and `@wailsio/runtime` together). If the newest v3 is a
-   pre-release, pin that exact tag and record it in `docs/decisions/0001-wails-v3.md` with the reason and the upgrade
-   trigger (a stable v3). `CLAUDE.md` is corrected to v3 in the PR that adds this spec.
+1. **Wails v3** (stable since v3.0.0): the latest v3.0.x, pinned to that exact version for the Go module and
+   `@wailsio/runtime` together. `CLAUDE.md` is corrected to v3 in the PR that adds this spec.
 2. **Windows ships in 008**, with the core fixes it needs (Part 1). CI builds and tests all three platforms on every PR.
    Nothing is signed or notarised yet (packaging stays "later").
 3. **PROD needs a confirmation** before a session opens (Part 5).
@@ -144,7 +143,8 @@ The GUI runs server-controlled text inside a browser engine. These rules are tes
 
 - **Text only.** Every string from `app/` is rendered as text (Svelte text interpolation, `textContent`). `{@html}`,
   `innerHTML`, `outerHTML` and `insertAdjacentHTML` are forbidden by a lint rule in `gui/frontend`.
-- **Content Security Policy:** `default-src 'self'`; no remote origins; scripts, styles and fonts only from the bundle;
+- **No embedded content.** `<iframe>`, `<frame>`, `<object>` and `<embed>` are forbidden by a lint rule in `gui/frontend`.
+- **Content Security Policy:** `default-src 'self'`; `frame-src 'none'` and `child-src 'none'`; no remote origins; scripts, styles and fonts only from the bundle;
   no `eval` (`'unsafe-eval'` never allowed).
 - **No network from the WebView:** nothing but the bridge; navigation away from the app and new windows are blocked;
   links in terminal output are not clickable in 008.
@@ -172,7 +172,7 @@ Bindings follow each platform (Cmd on macOS, Ctrl elsewhere), are listed in the 
   PROD dialog, and golden screenshots in dark and light (fake names only: acme, homelab, example.test).
 - **Security:** a test feeds the hostile strings from `app/clean_test.go` and an HTML payload (`<img src=x onerror=…>`)
   through every text surface and asserts no element or script is created; a CSP test asserts a remote font or script is
-  refused; an xterm test asserts OSC 52 and OSC 0 have no effect.
+  refused, and another that an iframe is refused; an xterm test asserts OSC 52 and OSC 0 have no effect.
 - **Manual check before merge** (recorded in the PR, on each platform): through the e2e bastion, see the PROD dialog,
   trust both keys, resize, run `exit 3`, see the exit shown; a mismatch shows the panel with no way to continue.
 
@@ -198,4 +198,3 @@ workspaces and tmux resume (012); Pageant; signing, notarisation, installers, au
 - `make test lint sec gui-test gui-lint` pass locally and in CI on macOS, Linux and Windows; `make e2e` passes on Linux.
 - The manual check is recorded in the PR for all three platforms.
 - `/ponytail-review` and the security-audit skill (scoped to `gui/`, the bridge and `internal/private`) have run; findings fixed or filed.
-- `docs/decisions/0001-wails-v3.md` exists if a pre-release was pinned.
