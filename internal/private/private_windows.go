@@ -133,6 +133,16 @@ func Check(path string, fi os.FileInfo) error {
 // Tighten does nothing on Windows: Check refuses an open DACL instead of changing it.
 func Tighten(*os.File) error { return nil }
 
+// Trusted reports whether sid is the current user, SYSTEM or Administrators: the accounts that may own
+// what TAZsh relies on (its private files, the ssh-agent's pipe).
+func Trusted(sid *windows.SID) (bool, error) {
+	user, err := currentUser()
+	if err != nil {
+		return false, err
+	}
+	return trusted(sid, user), nil
+}
+
 func trusted(sid, user *windows.SID) bool {
 	return sid.Equals(user) || sid.IsWellKnown(windows.WinLocalSystemSid) || sid.IsWellKnown(windows.WinBuiltinAdministratorsSid)
 }

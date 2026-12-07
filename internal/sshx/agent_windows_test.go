@@ -7,11 +7,14 @@ import (
 	"encoding/hex"
 	"net"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Microsoft/go-winio"
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/sys/windows"
 
 	"github.com/anasaljboor/tazsh/internal/sshx/sshxtest"
 )
@@ -55,5 +58,39 @@ func TestOwnKnownHostsOpenToUsersRefused(t *testing.T) {
 	err := hk.Callback()("db.example.test:22", remote, key)
 	if err == nil || !strings.Contains(err.Error(), "can access it") || !strings.Contains(err.Error(), `icacls "`+hk.OwnFile+`"`) {
 		t.Errorf("Callback = %v, want refused with the icacls hint", err)
+	}
+}
+
+// The test agents' pipes pass (this process made them); an object another account owns is refused:
+// System32's DLLs belong to TrustedInstaller, an account that is neither the user, SYSTEM nor Administrators.
+func TestAgentPipeOwnerChecked(t *testing.T) {
+	ln, path := agentListener(t)
+	defer func() { _ = ln.Close() }()
+	go func() {
+		if c, err := ln.Accept(); err == nil {
+			_ = c.Close()
+		}
+	}()
+	conn, err := dialAgent(path, time.Second)
+	if err != nil {
+		t.Fatalf("own pipe refused: %v", err)
+	}
+	_ = conn.Close()
+
+	sys, err := windows.GetSystemDirectory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := windows.UTF16PtrFromString(filepath.Join(sys, "kernel32.dll"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.READ_CONTROL, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	if err := checkOwner(h); err == nil || !strings.Contains(err.Error(), "not by you or the system") {
+		t.Errorf("checkOwner(kernel32.dll) = %v, want refused", err)
 	}
 }
