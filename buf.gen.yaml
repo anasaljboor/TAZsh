@@ -4,3 +4,8 @@ plugins:
   - local: [go, run, google.golang.org/protobuf/cmd/protoc-gen-go]
     out: gen/go
     opt: paths=source_relative
+  # protobuf-es for the desktop frontend (spec 008): run with node, so it works on Windows too. Needs
+  # `npm ci` in gui/frontend first, which pins its version in package-lock.json.
+  - local: [node, gui/frontend/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es]
+    out: gui/frontend/src/gen
+    opt: target=ts
