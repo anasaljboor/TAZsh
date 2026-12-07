@@ -6,16 +6,20 @@ BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
 .PHONY: test lint sec nocgo e2e run proto proto-check gui gui-dev gui-frontend gui-test gui-lint gui-sec
 
+# gui/bind (the desktop bridge) is in the gui module but needs no cgo: the core targets cover it.
 test:
 	go test -race ./...
+	cd gui && go test -race ./bind/...
 
 lint:
 	$(GOLANGCI_LINT) run
+	cd gui && $(GOLANGCI_LINT) run --config ../.golangci.yml ./bind/...
 	$(BUF) lint
 
 sec:
 	$(GOSEC) -quiet -exclude-generated ./...
 	$(GOVULNCHECK) ./...
+	cd gui && $(GOSEC) -quiet ./bind/... && $(GOVULNCHECK) ./bind/...
 
 # The core stays cgo-free; only gui/ uses cgo (docs/decisions/2026-12-07-cgo-for-gui.md). Two checks, because
 # a cgo-off build alone passes when a file importing "C" is simply left out of it:
@@ -59,7 +63,7 @@ run:
 # Desktop app (spec 008): its own Go module in gui/ (Wails needs cgo), the frontend in gui/frontend.
 # `npm ci` installs exactly package-lock.json. Go packages are named, not ./...: node_modules holds Go files.
 FRONTEND := gui/frontend
-GUI_PKGS := .
+GUI_PKGS := . ./bind/...
 GUI_BIN  := bin/tazsh-gui
 ifeq ($(OS),Windows_NT)
 GUI_BIN     := bin/tazsh-gui.exe
@@ -67,8 +71,8 @@ GUI_LDFLAGS := -H windowsgui
 endif
 # macOS: build and link for the oldest macOS Go 1.26 supports, so the cgo objects and Go's own agree.
 ifeq ($(shell uname -s),Darwin)
-gui gui-dev gui-lint gui-sec: export MACOSX_DEPLOYMENT_TARGET := 13.0
-gui gui-dev gui-lint gui-sec: export CGO_LDFLAGS := -mmacosx-version-min=13.0
+gui gui-dev gui-test gui-lint gui-sec: export MACOSX_DEPLOYMENT_TARGET := 13.0
+gui gui-dev gui-test gui-lint gui-sec: export CGO_LDFLAGS := -mmacosx-version-min=13.0
 endif
 
 # Reinstalled whenever package-lock.json changes.
@@ -89,9 +93,11 @@ gui-dev: gui-frontend
 	cd $(FRONTEND) && npx vite & pid=$$!; trap 'kill $$pid' EXIT; \
 		cd gui && FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run .
 
-# Vitest, then Playwright against the built frontend in the installed Chrome.
+# Vitest, then Playwright against the built frontend in the installed Chrome, then the Go tests that
+# need Wails (cgo): the frontend's transport against Wails' real bindings.
 gui-test: gui-frontend
 	cd $(FRONTEND) && npm test
+	cd gui && go test -count=1 .
 
 gui-lint: gui-frontend
 	cd $(FRONTEND) && npm run lint
