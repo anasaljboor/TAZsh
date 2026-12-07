@@ -4,7 +4,7 @@ GOSEC         := go run github.com/securego/gosec/v2/cmd/gosec@v2.30.0
 GOVULNCHECK   := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 BUF           := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 
-.PHONY: test lint sec e2e run proto proto-check
+.PHONY: test lint sec e2e run proto proto-check gui gui-dev gui-frontend gui-test gui-lint gui-sec
 
 test:
 	go test -race ./...
@@ -30,8 +30,9 @@ e2e:
 		echo "bastion sshd did not answer within 30s"; $(COMPOSE) down -v; exit 1
 	cd e2e && go test -tags e2e -count=1 -v ./... ; status=$$?; cd .. && $(COMPOSE) down -v; exit $$status
 
-# Generated code is committed; CI fails when this changes it.
-proto:
+# Generated code is committed; CI fails when this changes it. The frontend's protobuf-es plugin
+# comes from gui/frontend/node_modules (buf.gen.yaml).
+proto: gui/frontend/node_modules
 	$(BUF) generate --clean
 
 # The contract only changes compatibly (docs/ARCHITECTURE.md): FILE rules catch removed, renamed,
@@ -41,3 +42,47 @@ proto-check:
 
 run:
 	go run ./cmd/tazsh
+
+# Desktop app (spec 008): its own Go module in gui/ (Wails needs cgo), the frontend in gui/frontend.
+# `npm ci` installs exactly package-lock.json. Go packages are named, not ./...: node_modules holds Go files.
+FRONTEND := gui/frontend
+GUI_PKGS := .
+GUI_BIN  := bin/tazsh-gui
+ifeq ($(OS),Windows_NT)
+GUI_BIN     := bin/tazsh-gui.exe
+GUI_LDFLAGS := -H windowsgui
+endif
+# macOS: build and link for the oldest macOS Go 1.26 supports, so the cgo objects and Go's own agree.
+ifeq ($(shell uname -s),Darwin)
+gui gui-dev gui-lint gui-sec: export MACOSX_DEPLOYMENT_TARGET := 13.0
+gui gui-dev gui-lint gui-sec: export CGO_LDFLAGS := -mmacosx-version-min=13.0
+endif
+
+# Reinstalled whenever package-lock.json changes.
+$(FRONTEND)/node_modules: $(FRONTEND)/package-lock.json
+	cd $(FRONTEND) && npm ci --no-audit --no-fund
+	touch $@
+
+# The Go side embeds frontend/dist, so every gui target builds the frontend first.
+gui-frontend: $(FRONTEND)/node_modules
+	cd $(FRONTEND) && npm run build
+
+# The production tag leaves out Wails' dev mode (dev server proxy, dev tools).
+gui: gui-frontend
+	cd gui && go build -tags production -ldflags "$(GUI_LDFLAGS)" -o ../$(GUI_BIN) .
+
+# Hot reload: Vite serves the frontend on loopback; the app (a dev build) loads it from there.
+gui-dev: gui-frontend
+	cd $(FRONTEND) && npx vite & pid=$$!; trap 'kill $$pid' EXIT; \
+		cd gui && FRONTEND_DEVSERVER_URL=http://127.0.0.1:9245 go run .
+
+# Vitest, then Playwright against the built frontend in the installed Chrome.
+gui-test: gui-frontend
+	cd $(FRONTEND) && npm test
+
+gui-lint: gui-frontend
+	cd $(FRONTEND) && npm run lint
+	cd gui && $(GOLANGCI_LINT) run --config ../.golangci.yml $(GUI_PKGS)
+
+gui-sec: gui-frontend
+	cd gui && $(GOSEC) -quiet $(GUI_PKGS) && $(GOVULNCHECK) $(GUI_PKGS)
