@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"os"
 	"path/filepath"
@@ -221,14 +222,21 @@ func TestSessionConnectionLost(t *testing.T) {
 }
 
 func TestSessionUnknownHostKey(t *testing.T) {
+	confirm := func(q *pb.PromptAsk) *pb.PromptAnswer {
+		return &pb.PromptAnswer{ConfirmFingerprint: q.GetHostKey().GetFingerprint(), Answer: []byte("no")} // answer bytes are ignored
+	}
 	for _, tt := range []struct {
 		name    string
-		answer  *pb.PromptAnswer // nil: not interactive
+		answer  func(*pb.PromptAsk) *pb.PromptAnswer // nil: not interactive
 		trusted bool
 	}{
-		{"yes", &pb.PromptAnswer{Answer: []byte("yes")}, true},
-		{"no", &pb.PromptAnswer{Answer: []byte("no")}, false},
-		{"cancel", &pb.PromptAnswer{Cancel: true}, false},
+		{"confirmed", confirm, true},
+		{"wrong fingerprint", func(q *pb.PromptAsk) *pb.PromptAnswer {
+			return &pb.PromptAnswer{ConfirmFingerprint: q.GetHostKey().GetFingerprint() + "x"}
+		}, false},
+		{"empty", func(*pb.PromptAsk) *pb.PromptAnswer { return &pb.PromptAnswer{} }, false},
+		{"yes bytes only", func(*pb.PromptAsk) *pb.PromptAnswer { return &pb.PromptAnswer{Answer: []byte("yes")} }, false},
+		{"cancel", func(q *pb.PromptAsk) *pb.PromptAnswer { a := confirm(q); a.Cancel = true; return a }, false},
 		{"not interactive", nil, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -237,7 +245,7 @@ func TestSessionUnknownHostKey(t *testing.T) {
 			st.a.Subscribe(func(e *pb.Event) {
 				if q := e.GetPromptAsk(); q != nil {
 					asked = append(asked, q)
-					if err := st.a.Respond(q.GetPromptId(), tt.answer); err != nil {
+					if err := st.a.Respond(q.GetPromptId(), tt.answer(q)); err != nil {
 						t.Error(err)
 					}
 				}
@@ -263,10 +271,84 @@ func TestSessionUnknownHostKey(t *testing.T) {
 				!strings.Contains(asked[0].GetMessage(), fp) || asked[0].GetSecret() {
 				t.Errorf("asked %v", asked)
 			}
-			if err := st.a.Respond(asked[0].GetPromptId(), tt.answer); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
+			if err := st.a.Respond(asked[0].GetPromptId(), confirm(asked[0])); code(t, err) != pb.ErrorCode_ERROR_CODE_NOT_FOUND {
 				t.Errorf("second answer: %v", err)
 			}
 		})
+	}
+}
+
+// A confirmation names one fingerprint: the one prompt B showed does not trust the key prompt A asks about.
+func TestSessionHostKeyConfirmationIsBound(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, false)
+	other := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}})
+	host, port, _ := net.SplitHostPort(other.Addr)
+	p, _ := strconv.Atoi(port)
+	must(st.a.AddHost(ctx, &pb.AddHostRequest{Host: &pb.HostPatch{Name: ptr("db-2"), Address: ptr(host),
+		Settings: &pb.SettingsPatch{Port: ptr(int32(p))}}}))(t) //nolint:gosec // a test port fits
+	var shownB string
+	st.a.Subscribe(func(e *pb.Event) {
+		q := e.GetPromptAsk()
+		if q == nil {
+			return
+		}
+		ans := &pb.PromptAnswer{Cancel: true}
+		if shownB != "" {
+			ans = &pb.PromptAnswer{ConfirmFingerprint: shownB}
+		}
+		shownB = q.GetHostKey().GetFingerprint()
+		if err := st.a.Respond(q.GetPromptId(), ans); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-2", Interactive: true}); err == nil {
+		t.Fatal("db-2 trusted on cancel")
+	}
+	_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true})
+	if _, statErr := os.Stat(st.known); err == nil || err.Code != pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN || statErr == nil {
+		t.Fatalf("open: %v; known_hosts: %v", err, statErr)
+	}
+}
+
+// confirm_fingerprint belongs to host-key prompts only: on a password prompt it is refused, the
+// password wiped, and the prompt still waits for a proper answer.
+func TestRespondConfirmOnPasswordPrompt(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}, Password: "pw"}, true)
+	st.a.Subscribe(func(e *pb.Event) {
+		q := e.GetPromptAsk()
+		if q == nil {
+			return
+		}
+		bad := &pb.PromptAnswer{Answer: []byte("pw"), ConfirmFingerprint: "SHA256:x"}
+		if err := st.a.Respond(q.GetPromptId(), bad); code(t, err) != pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT || asError(err).Field != "confirm_fingerprint" {
+			t.Errorf("respond: %v", err)
+		}
+		if !bytes.Equal(bad.GetAnswer(), make([]byte, 2)) {
+			t.Errorf("answer kept: %q", bad.GetAnswer())
+		}
+		if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{Answer: []byte("pw")}); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	st.until(t, isClosed)
+}
+
+func TestPromptIDs(t *testing.T) {
+	seen := map[string]bool{}
+	var prev *big.Int
+	for range 1000 {
+		id := newPromptID()
+		n, ok := new(big.Int).SetString(id, 16)
+		if len(id) != 32 || !ok || seen[id] {
+			t.Fatalf("prompt ID %q: want 32 hex characters, unique", id)
+		}
+		if prev != nil && new(big.Int).Sub(n, prev).CmpAbs(big.NewInt(1000)) <= 0 {
+			t.Fatalf("prompt IDs %x and %x are sequential", prev, n)
+		}
+		seen[id], prev = true, n
 	}
 }
 
@@ -372,5 +454,104 @@ func TestRespondUnknownPromptClearsAnswer(t *testing.T) {
 	}
 	if !bytes.Equal(ans.GetAnswer(), make([]byte, 7)) {
 		t.Errorf("answer kept: %q", ans.GetAnswer())
+	}
+}
+
+// A front end that rewrites the PromptAsk it was given cannot change the fingerprint being compared.
+func TestSessionHostKeyAskRewritten(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, false)
+	st.a.Subscribe(func(e *pb.Event) {
+		if q := e.GetPromptAsk(); q != nil {
+			q.HostKey.Fingerprint = "SHA256:forged"
+			if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{ConfirmFingerprint: "SHA256:forged"}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true})
+	if _, statErr := os.Stat(st.known); err == nil || err.Code != pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN || statErr == nil {
+		t.Fatalf("open: %v; known_hosts: %v", err, statErr)
+	}
+}
+
+// A nil answer is a cancel, not an empty password: the password is asked once, not tried empty three times.
+func TestRespondNilIsCancel(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}, Password: "pw"}, true)
+	asked := 0
+	st.a.Subscribe(func(e *pb.Event) {
+		if q := e.GetPromptAsk(); q != nil {
+			asked++
+			if err := st.a.Respond(q.GetPromptId(), nil); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true}); err == nil {
+		t.Fatal("logged in with a nil answer")
+	}
+	if asked != 1 {
+		t.Errorf("asked %d times", asked)
+	}
+}
+
+// A key file TAZsh cannot use is the user's to fix, not the server refusing: its own codes, same text.
+func TestSessionKeyFileErrors(t *testing.T) {
+	encrypted := func(t *testing.T, dir string) string {
+		_, priv, err := ed25519.GenerateKey(rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		block, err := ssh.MarshalPrivateKeyWithPassphrase(priv, "", []byte("right"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, "id_enc")
+		if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	for _, tt := range []struct {
+		name string
+		key  func(t *testing.T, st *sshTest) string
+		code pb.ErrorCode
+		text string // the end of the message, as the CLI has always printed it
+	}{
+		{"missing", func(t *testing.T, st *sshTest) string { return st.keyFile + ".gone" },
+			pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": key file %s does not exist`},
+		{"public key", func(t *testing.T, st *sshTest) string {
+			pub := st.keyFile + ".pub"
+			if err := os.WriteFile(pub, ssh.MarshalAuthorizedKey(sshxtest.NewSigner(t).PublicKey()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return pub
+		}, pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": %s is not a private key TAZsh can read`},
+		{"directory", func(t *testing.T, st *sshTest) string { return t.TempDir() },
+			pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": read key file %s: read %[1]s: is a directory`},
+		{"wrong passphrase", func(t *testing.T, st *sshTest) string { return encrypted(t, t.TempDir()) },
+			pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG, `identity "k": wrong passphrase for %s (3 attempts)`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			st := serve(t, sshxtest.Options{}, true)
+			path := tt.key(t, st)
+			must(st.a.EditIdentity(ctx, &pb.EditIdentityRequest{IdentityRef: "k", Patch: &pb.IdentityPatch{KeyRef: ptr(path)}}))(t)
+			asked := 0
+			st.a.Subscribe(func(e *pb.Event) {
+				if q := e.GetPromptAsk(); q != nil {
+					asked++
+					if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{Answer: []byte("wrong")}); err != nil {
+						t.Error(err)
+					}
+				}
+			})
+			_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Interactive: true})
+			if err == nil || err.Code != tt.code || !strings.HasSuffix(err.Message, ": "+fmt.Sprintf(tt.text, path)) ||
+				!proto.Equal(err.KeyFile, &pb.KeyFile{Identity: "k", Path: path}) {
+				t.Fatalf("open: %v (%v, %v)", err, err.Code, err.KeyFile)
+			}
+			if tt.code == pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG && asked != 3 {
+				t.Errorf("asked %d times", asked)
+			}
+		})
 	}
 }

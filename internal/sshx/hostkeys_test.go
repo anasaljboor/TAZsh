@@ -47,6 +47,12 @@ func (p *fakePrompter) Prompt(q Question) ([]byte, error) {
 	return []byte(a), nil
 }
 
+// ConfirmHostKey takes the next answer: "yes" confirms.
+func (p *fakePrompter) ConfirmHostKey(q Question) (bool, error) {
+	a, err := p.Prompt(q)
+	return string(a) == "yes", err
+}
+
 func rsaKey(t *testing.T) ssh.Signer {
 	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -282,5 +288,14 @@ func TestHostKeyCheckingNeverDisabled(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A revoked key with no line on record still makes a readable error.
+func TestMismatchErrorWithoutKnown(t *testing.T) {
+	for _, e := range []*HostKeyMismatchError{{Host: "db.example.test:22", Revoked: true}, {Host: "db.example.test:22"}} {
+		if msg := e.Error(); !strings.Contains(msg, "db.example.test:22") {
+			t.Errorf("%+v: %q", e, msg)
+		}
 	}
 }

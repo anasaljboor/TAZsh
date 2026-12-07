@@ -1,7 +1,7 @@
 ---
 id: 007b
 title: Contract hardening before the GUI
-status: ready
+status: done
 depends_on: [007]
 approved_dependencies: []
 ---

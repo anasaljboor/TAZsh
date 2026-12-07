@@ -168,9 +168,10 @@ func TestErrorCodes(t *testing.T) {
 		seen[got.GetCode()] = true
 	}
 	// These need an SSH server: session_test.go produces each one, through Call
-	// (TestSessionAuthFailed, TestSessionHostKeyMismatch, TestSessionUnknownHostKey, TestSessionConnectionLost).
+	// (TestSessionAuthFailed, TestSessionHostKeyMismatch, TestSessionUnknownHostKey, TestSessionConnectionLost, TestSessionKeyFileErrors).
 	inSessionTests := []pb.ErrorCode{pb.ErrorCode_ERROR_CODE_AUTH_FAILED, pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH,
-		pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN, pb.ErrorCode_ERROR_CODE_CONNECTION_LOST}
+		pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN, pb.ErrorCode_ERROR_CODE_CONNECTION_LOST,
+		pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG}
 	for v := range pb.ErrorCode_name {
 		if c := pb.ErrorCode(v); c != pb.ErrorCode_ERROR_CODE_UNSPECIFIED && !seen[c] && !slices.Contains(inSessionTests, c) {
 			t.Errorf("no test produces %v", c)

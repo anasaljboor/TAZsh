@@ -186,10 +186,20 @@ type pausedPrompter struct {
 	d     time.Duration
 }
 
+// Prompt pauses a running handshake timer. After the handshake (a re-key) the timer is stopped
+// and stays stopped: re-arming it would close a working connection.
 func (p pausedPrompter) Prompt(q Question) ([]byte, error) {
-	p.timer.Stop()
-	defer p.timer.Reset(p.d)
+	if p.timer.Stop() {
+		defer p.timer.Reset(p.d)
+	}
 	return p.Prompter.Prompt(q) //nolint:wrapcheck // the Prompter's error is passed through as is
+}
+
+func (p pausedPrompter) ConfirmHostKey(q Question) (bool, error) {
+	if p.timer.Stop() {
+		defer p.timer.Reset(p.d)
+	}
+	return p.Prompter.ConfirmHostKey(q) //nolint:wrapcheck // the Prompter's error is passed through as is
 }
 
 // keepAlive sends keepalive@openssh.com every interval; after 3 missed replies it closes the connection.

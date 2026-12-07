@@ -80,6 +80,19 @@ func (e *AuthError) Error() string {
 	return fmt.Sprintf("authentication failed for %s (tried: %s)", e.User, tried)
 }
 
+// KeyFileError means the identity's key file could not be used: missing, unreadable or not a
+// private key, or (WrongPassphrase) the passphrase was wrong every time. Its text names the
+// identity and path, never key material or the passphrase.
+type KeyFileError struct {
+	Identity        string
+	Path            string
+	WrongPassphrase bool
+	Err             error // what Error says
+}
+
+func (e *KeyFileError) Error() string { return e.Err.Error() }
+func (e *KeyFileError) Unwrap() error { return e.Err }
+
 // methodName is the SSH method of stage i, as servers list them.
 func methodName(i int) string {
 	return []string{"publickey", "publickey", "keyboard-interactive", "password"}[i]
@@ -190,15 +203,17 @@ func (st *authState) keyFileMethod() ssh.AuthMethod {
 func (st *authState) loadKey() (any, error) {
 	id := st.a.Identity
 	path, err := expand(id.KeyRef)
+	unreadable := func(err error) error { return &KeyFileError{Identity: id.Name, Path: path, Err: err} }
 	if err != nil {
-		return nil, fmt.Errorf("identity %q: %w", id.Name, err)
+		path = id.KeyRef
+		return nil, unreadable(fmt.Errorf("identity %q: %w", id.Name, err))
 	}
 	b, err := os.ReadFile(filepath.Clean(path))
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return nil, fmt.Errorf("identity %q: key file %s does not exist", id.Name, path)
+		return nil, unreadable(fmt.Errorf("identity %q: key file %s does not exist", id.Name, path))
 	case err != nil:
-		return nil, fmt.Errorf("identity %q: read key file %s: %w", id.Name, path, err)
+		return nil, unreadable(fmt.Errorf("identity %q: read key file %s: %w", id.Name, path, err))
 	}
 	defer clear(b)
 
@@ -206,7 +221,7 @@ func (st *authState) loadKey() (any, error) {
 	var missing *ssh.PassphraseMissingError
 	if !errors.As(err, &missing) {
 		if err != nil { // the parser's error is not wrapped: it is no use to the user and could quote the file
-			return nil, fmt.Errorf("identity %q: %s is not a private key TAZsh can read", id.Name, path)
+			return nil, unreadable(fmt.Errorf("identity %q: %s is not a private key TAZsh can read", id.Name, path))
 		}
 		return key, nil
 	}
@@ -224,10 +239,11 @@ func (st *authState) loadKey() (any, error) {
 		case err == nil:
 			return key, nil
 		case !errors.Is(err, x509.IncorrectPasswordError):
-			return nil, fmt.Errorf("identity %q: %s is not a private key TAZsh can read", id.Name, path)
+			return nil, unreadable(fmt.Errorf("identity %q: %s is not a private key TAZsh can read", id.Name, path))
 		}
 	}
-	return nil, fmt.Errorf("identity %q: wrong passphrase for %s (%d attempts)", id.Name, path, maxSecretTries)
+	return nil, &KeyFileError{Identity: id.Name, Path: path, WrongPassphrase: true,
+		Err: fmt.Errorf("identity %q: wrong passphrase for %s (%d attempts)", id.Name, path, maxSecretTries)}
 }
 
 func (st *authState) keyboardMethod() ssh.AuthMethod {

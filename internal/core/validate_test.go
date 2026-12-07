@@ -166,17 +166,34 @@ func TestNewID(t *testing.T) {
 }
 
 func TestCheckAddress(t *testing.T) {
-	for _, a := range []string{"db.example.com", "10.0.0.1", "fe80::1", "fe80::1%en0", "my_host-1", "bücher.example"} {
+	for _, a := range []string{"db.example.com", "10.0.0.1", "fe80::1", "fe80::1%en0", "my_host-1", "xn--bcher-kva.example"} {
 		if err := CheckAddress(a); err != nil {
 			t.Errorf("CheckAddress(%q) = %v", a, err)
 		}
 	}
 	// Each of these would turn into a pattern or marker in a known_hosts line.
 	for _, a := range []string{"", "db.example.com,*", "x,bank.test", "*", "db?", "!db", "@cert-authority *", "[db]:22", "a b", "a|b", "a#b", "a\tb", "h\x9b31m",
+		"bücher.example", "\u0435xample.test", "ab\xff", // non-ASCII; the second is a Cyrillic look-alike of example.test
 		// One colon is not IPv6: on port 22 known_hosts would read "10.0.0.9:2222" as host 10.0.0.9, port 2222.
 		"10.0.0.9:2222", "db.example.test:2222", "fe80:1", ":"} {
 		if err := CheckAddress(a); err == nil {
 			t.Errorf("CheckAddress(%q) = nil, want error", a)
+		}
+	}
+}
+
+// Bidi controls reorder the text shown after them (e.g. in a prompt or error naming the host),
+// so catalog text cannot hold them. Other format characters, such as the joiner in emoji, stay allowed.
+func TestBidiControlsRejected(t *testing.T) {
+	for _, r := range []rune{0x061c, 0x200e, 0x200f, 0x202a, 0x202e, 0x2066, 0x2069} {
+		s := "db" + string(r) + "1"
+		if CheckName(s) == nil || CheckText(s) == nil || CheckTag(s) == nil || CheckKeyRef("~/.ssh/"+s) == nil {
+			t.Errorf("U+%04X accepted", r)
+		}
+	}
+	for _, s := range []string{"\U0001F468" + string(rune(0x200d)) + "\U0001F4BB dev", "caf\u00e9"} {
+		if err := CheckName(s); err != nil {
+			t.Errorf("CheckName(%q) = %v", s, err)
 		}
 	}
 }

@@ -15,12 +15,14 @@ enum ErrorCode {
   ERROR_CODE_CONFLICT = 4; // the catalog was saved since base_revision
   ERROR_CODE_IN_USE = 5; // see dependants
   ERROR_CODE_NEWER_SCHEMA = 6; // the database was written by a newer TAZsh
-  ERROR_CODE_AUTH_FAILED = 7; // see tried
+  ERROR_CODE_AUTH_FAILED = 7; // see tried: the server refused every method tried
   ERROR_CODE_HOST_KEY_MISMATCH = 8; // see host_key_mismatch; never a prompt, never overridable
   ERROR_CODE_HOST_KEY_UNKNOWN = 9; // unknown key and no one to ask, or the user said no
   ERROR_CODE_CONNECTION_LOST = 10;
   ERROR_CODE_UNAVAILABLE = 11; // network: refused, timeout, DNS
   ERROR_CODE_INTERNAL = 12;
+  ERROR_CODE_KEY_FILE_UNREADABLE = 13; // see key_file: missing, unreadable, not a private key
+  ERROR_CODE_KEY_PASSPHRASE_WRONG = 14; // see key_file: wrong passphrase after the allowed attempts
 }
 
 message KnownKey {
@@ -37,6 +39,12 @@ message HostKeyMismatch {
   repeated KnownKey known = 4; // what the known_hosts files expect, with file and line
 }
 
+// KeyFile is the identity whose key file could not be used. Never key material.
+message KeyFile {
+  string identity = 1; // the identity's name
+  string path = 2; // the key file, "~/" expanded
+}
+
 // Error is how every failure crosses the API: a stable code, a message for people, and details.
 // It never carries secrets or key material.
 message Error {
@@ -48,4 +56,5 @@ message Error {
   repeated string tried = 6; // AUTH_FAILED: methods tried, e.g. "ssh-agent", "key ~/.ssh/id (identity deploy)"
   HostKeyMismatch host_key_mismatch = 7;
   repeated Warning warnings = 8; // what the request raised before it failed, e.g. a key path that does not exist
+  KeyFile key_file = 9; // KEY_FILE_UNREADABLE, KEY_PASSPHRASE_WRONG
 }

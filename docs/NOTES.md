@@ -104,3 +104,44 @@ Choices made inside the spec:
 - `session.input` gained `eof` (piped input must reach the remote as end of file).
 - Key-file errors (missing file, wrong passphrase) are UNAVAILABLE, not AUTH_FAILED: typing them would change
   their text. Marked `shortcut:` in app/session.go.
+
+### 2026-12-06 — spec 007b on `feat/007b-sanitise`, `-hostkey-confirm`, `-key-errors`, `-proto-check` (stacked)
+
+Choices made inside the spec:
+- Part 1: `cleanRemote` also drops Unicode format characters (Cf, e.g. U+202E), like sshx's `escape` already did.
+  sshx keeps showing keyboard-interactive escapes as visible `\x1b` (defence in depth, CLI unchanged); x/crypto quotes
+  a server's channel-reject reason. Both are inert text, so tests check for control characters, not for the text.
+  The SSH exit *message* never leaves sshx (an exit status with a message is just the status), so nothing to clean there.
+- Part 2: `sshx.Prompter` gained `ConfirmHostKey(q) (bool, error)`; `app.Prompter.Prompt` returns a `*pb.PromptAnswer`,
+  so the CLI and events share one fingerprint check. A misplaced `confirm_fingerprint` is INVALID_ARGUMENT and the prompt
+  keeps waiting (a correct answer can follow). An answer buffered as the session ends is now wiped (run-3 note).
+- Part 2: `CheckAddress` is ASCII only. A stored catalog with a non-ASCII address (e.g. `bücher.example`) now fails to
+  load until the address is changed to punycode.
+- Part 3: "encrypted key, no terminal to ask" and a cancelled passphrase prompt stay UNAVAILABLE: the spec lists neither.
+  TAZsh does not check key file permissions today, so "bad permissions" only covers an unreadable file.
+- Part 4: a PR checkout has no local `main`, which `.git#branch=main` needs; CI creates it from `origin/main` first.
+  Checked by hand in a scratch clone: renumbering `PromptAnswer.cancel` (committed) and retyping `HostKey.fingerprint`
+  both fail `make proto-check` with exit 100.
+
+### 2026-12-06 — security audit run-4 (spec 007b parts 1–2)
+
+Quick, scoped to `main..feat/007b-hostkey-confirm` in `app/` and `internal/sshx` (plus `CheckAddress` and the CLI prompter),
+source-only (no sandbox that can cap memory and processes on this host). Report outside the repo. 0 confirmed, 0 needs_validation;
+13 units covered. run-3's lead (known_hosts line for another endpoint via a one-colon address) is closed.
+
+Hardening notes 1–4 are fixed on `feat/007b-hostkey-confirm`, each with a test that failed first except the race:
+1. `ConfirmHostKey` takes the expected fingerprint before the front end holds the PromptAsk. Before, a listener that
+   rewrote the message and confirmed its own value got the (real) key recorded.
+2. `Respond` sends the answer under `a.mu`, so an answer racing the end of its session is always drained and wiped.
+   No deterministic test: the window is between two lock holds.
+3. A nil `PromptAnswer` is a cancel. Before, it was an empty password, tried three times.
+4. `pausedPrompter` re-arms the handshake timer only if it was running, so a trust prompt on a later key exchange
+   no longer closes a working connection 10 s after the answer.
+
+Hardening notes 5–7 are fixed too:
+5. `cleanRemote` treats U+2028/U+2029 like a newline (a space in single-line fields), on `feat/007b-sanitise`.
+6. Every line of a keyboard-interactive notice carries `(user@host)`, on `feat/007b-sanitise`. Visible in the CLI:
+   a multi-line server instruction now shows the label on each line.
+7. `CheckName`, `CheckText`, `CheckTag` and `CheckKeyRef` reject bidi controls (U+061C, U+200E/F, U+202A–202E,
+   U+2066–2069), on `feat/007b-hostkey-confirm`. Other format characters (the joiner in emoji) stay allowed.
+   A stored catalog holding one now fails to load until it is removed.

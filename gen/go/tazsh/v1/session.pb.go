@@ -138,7 +138,7 @@ type PromptKind int32
 
 const (
 	PromptKind_PROMPT_KIND_UNSPECIFIED          PromptKind = 0
-	PromptKind_PROMPT_KIND_HOST_KEY             PromptKind = 1 // trust an unknown host key? answer "yes" to trust
+	PromptKind_PROMPT_KIND_HOST_KEY             PromptKind = 1 // trust an unknown host key? to trust, answer with confirm_fingerprint = host_key.fingerprint
 	PromptKind_PROMPT_KIND_PASSPHRASE           PromptKind = 2
 	PromptKind_PROMPT_KIND_PASSWORD             PromptKind = 3
 	PromptKind_PROMPT_KIND_KEYBOARD_INTERACTIVE PromptKind = 4
@@ -1127,11 +1127,14 @@ func (x *PromptAsk) GetHostKey() *HostKey {
 // SECRET: for passphrases and passwords it carries the secret in plaintext. It is the only
 // message that ever does. Never log it, keep it no longer than needed, zero it after use.
 type PromptAnswer struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Answer        []byte                 `protobuf:"bytes,1,opt,name=answer,proto3" json:"answer,omitempty"`
-	Cancel        bool                   `protobuf:"varint,2,opt,name=cancel,proto3" json:"cancel,omitempty"` // the user declined to answer
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Answer []byte                 `protobuf:"bytes,1,opt,name=answer,proto3" json:"answer,omitempty"`
+	Cancel bool                   `protobuf:"varint,2,opt,name=cancel,proto3" json:"cancel,omitempty"` // the user declined to answer
+	// PROMPT_KIND_HOST_KEY: the fingerprint the user approves. The key is trusted only if it equals
+	// the PromptAsk's host_key.fingerprint; answer is ignored. Must be empty for other kinds.
+	ConfirmFingerprint string `protobuf:"bytes,3,opt,name=confirm_fingerprint,json=confirmFingerprint,proto3" json:"confirm_fingerprint,omitempty"`
+	unknownFields      protoimpl.UnknownFields
+	sizeCache          protoimpl.SizeCache
 }
 
 func (x *PromptAnswer) Reset() {
@@ -1176,6 +1179,13 @@ func (x *PromptAnswer) GetCancel() bool {
 		return x.Cancel
 	}
 	return false
+}
+
+func (x *PromptAnswer) GetConfirmFingerprint() string {
+	if x != nil {
+		return x.ConfirmFingerprint
+	}
+	return ""
 }
 
 // Notice tells the user something without asking (e.g. a keyboard-interactive banner).
@@ -1413,10 +1423,11 @@ const file_tazsh_v1_session_proto_rawDesc = "" +
 	"\x04kind\x18\x03 \x01(\x0e2\x14.tazsh.v1.PromptKindR\x04kind\x12\x18\n" +
 	"\amessage\x18\x04 \x01(\tR\amessage\x12\x16\n" +
 	"\x06secret\x18\x05 \x01(\bR\x06secret\x12,\n" +
-	"\bhost_key\x18\x06 \x01(\v2\x11.tazsh.v1.HostKeyR\ahostKey\">\n" +
+	"\bhost_key\x18\x06 \x01(\v2\x11.tazsh.v1.HostKeyR\ahostKey\"o\n" +
 	"\fPromptAnswer\x12\x16\n" +
 	"\x06answer\x18\x01 \x01(\fR\x06answer\x12\x16\n" +
-	"\x06cancel\x18\x02 \x01(\bR\x06cancel\"A\n" +
+	"\x06cancel\x18\x02 \x01(\bR\x06cancel\x12/\n" +
+	"\x13confirm_fingerprint\x18\x03 \x01(\tR\x12confirmFingerprint\"A\n" +
 	"\x06Notice\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +

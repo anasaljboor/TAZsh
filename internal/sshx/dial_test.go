@@ -245,9 +245,9 @@ type armingPrompter struct {
 	armed *atomic.Bool
 }
 
-func (p armingPrompter) Prompt(q Question) ([]byte, error) {
+func (p armingPrompter) ConfirmHostKey(q Question) (bool, error) {
 	defer p.armed.Store(true)
-	return p.fakePrompter.Prompt(q)
+	return p.fakePrompter.ConfirmHostKey(q)
 }
 
 func TestDialTimeout(t *testing.T) {
@@ -280,6 +280,11 @@ type slowPrompter struct {
 func (p *slowPrompter) Prompt(q Question) ([]byte, error) {
 	time.Sleep(p.delay)
 	return p.fakePrompter.Prompt(q)
+}
+
+func (p *slowPrompter) ConfirmHostKey(q Question) (bool, error) {
+	time.Sleep(p.delay)
+	return p.fakePrompter.ConfirmHostKey(q)
 }
 
 func TestCloseLeavesNoGoroutines(t *testing.T) {
@@ -367,5 +372,27 @@ func TestKeepAliveAnswered(t *testing.T) {
 func TestDialNeedsHostKeys(t *testing.T) {
 	if _, err := Dial(context.Background(), core.EffectiveConfig{}, Options{}); err == nil {
 		t.Error("Dial without HostKeys succeeded")
+	}
+}
+
+// A prompt after the handshake (the timer is already stopped) must not re-arm the timer that closes the connection.
+func TestPausedPromptDoesNotRearmAfterHandshake(t *testing.T) {
+	for _, running := range []bool{true, false} {
+		var fired atomic.Bool
+		timer := time.AfterFunc(30*time.Millisecond, func() { fired.Store(true) })
+		if !running {
+			timer.Stop()
+		}
+		p := pausing(&fakePrompter{interactive: true, answers: []string{"yes", "pw"}}, timer, 30*time.Millisecond)
+		if _, err := p.ConfirmHostKey(Question{Kind: PromptHostKey}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.Prompt(Question{Kind: PromptPassword}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(100 * time.Millisecond)
+		if fired.Load() != running {
+			t.Errorf("timer running before the prompts = %v: fired = %v", running, fired.Load())
+		}
 	}
 }
