@@ -136,7 +136,7 @@ func (st *authState) agentMethod() ssh.AuthMethod {
 	if timeout <= 0 {
 		timeout = defaultAgentTimeout
 	}
-	conn, err := net.DialTimeout("unix", st.a.AgentSocket, timeout)
+	conn, err := dialAgent(st.a.AgentSocket, timeout)
 	if err != nil {
 		return nil // like OpenSSH: a dead agent socket is skipped
 	}

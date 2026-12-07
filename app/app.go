@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 	"sync"
 
 	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
@@ -32,6 +33,15 @@ func (OSPaths) Database() (string, error) { return store.DefaultPath() } //nolin
 
 // Home is the user's home directory.
 func (OSPaths) Home() (string, error) { return os.UserHomeDir() } //nolint:wrapcheck // names what failed
+
+// AgentSocket is $SSH_AUTH_SOCK, or on Windows when it is unset the OpenSSH agent's named pipe
+// (the agent may not be running: a dead agent is skipped when connecting).
+func (OSPaths) AgentSocket() string {
+	if p := os.Getenv("SSH_AUTH_SOCK"); p != "" || runtime.GOOS != "windows" {
+		return p
+	}
+	return `\\.\pipe\openssh-ssh-agent`
+}
 
 // Options are the platform services an App runs on.
 type Options struct {
