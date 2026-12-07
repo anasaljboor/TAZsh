@@ -194,3 +194,29 @@ Choices made inside the spec:
 Open question for part 4 (not blocking part 2): Vitest component tests for the sidebar and dialogs need a DOM.
 `jsdom` or `happy-dom` (dev only), or Vitest browser mode (`@vitest/browser-playwright`, in the installed Chrome).
 None is in `approved_dependencies`. I will ask before part 4.
+
+### 2026-12-07 — spec 008 part 3 (the bridge) on `feat/008-bridge`
+
+Choices made inside the spec:
+- **Back-pressure is by acknowledgement.** Wails' event emit never blocks (it queues into the WebView), so "the
+  frontend catching up" is only visible if the frontend says so: after xterm has written a `SessionData`, the frontend
+  calls `Ack(session, bytes)`. At most 256 KiB of a session's output is in flight; beyond that the bridge's listener
+  blocks, `app/`'s batcher blocks, and the session stops reading from the server (its output waits in the SSH window).
+  Nothing is dropped. One session holding back does not slow another.
+- **The `app/` hook** is `SessionDone(id)`, plus a clarified `Subscribe` contract: a listener may block on
+  `SessionData`, and must stop when `SessionDone` closes. Without it, closing a session whose output is held hangs:
+  x/crypto's `Session.Wait` waits for the stdout copy, which is blocked in the listener.
+- **Errors:** a failed call rejects in the frontend with `cause = {"error": base64 pb.Error}` (Wails' default error
+  marshaller, no custom option). `src/bridge.ts` turns it into `CallFailed`, whose `error.code` is what screens branch on.
+- **Close:** the bridge's `close` is not a method (the frontend cannot call it); `main` runs it when the window closes
+  and on shutdown. It ends the sessions this window opened, releases held output first, and closes at once a session
+  whose `session.open` finishes after the window closed.
+- **Prompt answers:** the bridge zeroes its `[]byte` copy, and `app/` zeroes the decoded one. Not zeroable: the JSON
+  request Wails parsed and the JavaScript base64 string (both immutable strings); part 5's dialog clears its field.
+- **Wails names are tested:** `gui/main_test.go` reads the method path and event name from `frontend/src/wails.ts`
+  and calls Wails' real bindings with them (base64 arguments, the error's wire shape). Breaking the path in
+  `wails.ts` makes it fail. It needs cgo, so it runs in `make gui-test`; `gui/bind`'s own tests need none and run in
+  `make test`.
+- `osUser()` moved from `cmd/tazsh` to `app.OSPaths{}.User()`, so the CLI and the desktop app share it.
+- Not checked: that Wails fires `WindowClosing` on all three platforms (the manual check will show it), and the bridge
+  in a real window: nothing calls it until part 4's screens.
