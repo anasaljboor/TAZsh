@@ -30,6 +30,8 @@ go.work.sum
 # Wails / frontend
 gui/frontend/node_modules/
 gui/frontend/dist/
+gui/frontend/test-results/
+gui/frontend/playwright-report/
 
 # Editors / OS
 .DS_Store
