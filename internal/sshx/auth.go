@@ -238,7 +238,8 @@ func (st *authState) keyboardMethod() ssh.AuthMethod {
 		// The server writes this text: name the hop, so a jump host cannot ask for the target's password.
 		who := "(" + st.a.User + "@" + st.a.Host + ") "
 		if text := strings.TrimSpace(name + "\n" + instruction); text != "" {
-			st.a.Prompter.Notice(who + escape(text, true) + "\n")
+			// Every line is labelled, so a later line cannot pass for TAZsh's own text.
+			st.a.Prompter.Notice(who + strings.ReplaceAll(escape(text, true), "\n", "\n"+who) + "\n")
 		}
 		answers := make([]string, len(questions))
 		for i, q := range questions {

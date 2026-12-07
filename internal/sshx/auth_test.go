@@ -273,7 +273,8 @@ func TestKeyboardInteractiveServerText(t *testing.T) {
 	if want := []string{`(u@bastion) \x1b]0;x\x07\x0aPassword for alice@db-1: `}; !slices.Equal(p.asked, want) {
 		t.Errorf("asked = %q, want %q", p.asked, want)
 	}
-	if want := []string{"(u@bastion) \\x1b[2JEnter your\npassword\n"}; !slices.Equal(p.told, want) {
+	// Every line is labelled: an unlabelled second line could pass for TAZsh's own text.
+	if want := []string{"(u@bastion) \\x1b[2JEnter your\n(u@bastion) password\n"}; !slices.Equal(p.told, want) {
 		t.Errorf("told = %q, want %q", p.told, want)
 	}
 }
