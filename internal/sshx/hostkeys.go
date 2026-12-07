@@ -16,29 +16,39 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 
 	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/internal/private"
 )
 
 // HostKeys checks server host keys against two known_hosts files. TAZsh reads
 // the user's file and never writes it; new keys go to TAZsh's own file only.
 type HostKeys struct {
 	UserFile string   // e.g. ~/.ssh/known_hosts: read only, may be missing or ""
-	OwnFile  string   // $TAZSH_HOME/known_hosts: created 0600 when the user trusts a key
+	OwnFile  string   // $TAZSH_HOME/known_hosts: created private to the user when the user trusts a key
 	Prompter Prompter // asks before trusting an unknown host; nil = never trust
 }
 
 // db parses the files that exist. It is built on every check, so a key
 // trusted a moment ago (or by another hop of the same chain) is seen.
+// OwnFile is refused when someone else owns it or can access it: they could add a host key.
 func (h *HostKeys) db() (ssh.HostKeyCallback, error) {
 	var files []string
 	for _, f := range []string{h.UserFile, h.OwnFile} {
 		if f == "" {
 			continue
 		}
-		if _, err := os.Stat(f); err == nil {
-			files = append(files, f)
-		} else if !errors.Is(err, os.ErrNotExist) {
+		fi, err := os.Stat(f)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+			continue
+		case err != nil:
 			return nil, fmt.Errorf("known hosts %s: %w", f, err)
 		}
+		if f == h.OwnFile {
+			if err := private.Check(f, fi); err != nil {
+				return nil, fmt.Errorf("known hosts: %w", err)
+			}
+		}
+		files = append(files, f)
 	}
 	cb, err := knownhosts.New(files...)
 	if err != nil {
@@ -159,27 +169,34 @@ func (h *HostKeys) trust(hostname string, key ssh.PublicKey) error {
 	return h.record(hostname, key)
 }
 
-// record appends the key to OwnFile, creating it 0600.
+// record appends the key to OwnFile, creating it private to the user.
 func (h *HostKeys) record(hostname string, key ssh.PublicKey) error {
 	if h.OwnFile == "" {
 		return errors.New("no known_hosts file to record the host key in")
 	}
-	if err := os.MkdirAll(filepath.Dir(h.OwnFile), 0o700); err != nil {
+	if err := private.MkdirAll(filepath.Dir(h.OwnFile)); err != nil {
 		return fmt.Errorf("record host key: %w", err)
 	}
 	if fi, err := os.Lstat(h.OwnFile); err == nil && !fi.Mode().IsRegular() {
 		return fmt.Errorf("record host key: %s is not a regular file", h.OwnFile)
 	}
-	f, err := os.OpenFile(h.OwnFile, os.O_RDWR|os.O_APPEND|os.O_CREATE, 0o600)
+	f, err := private.OpenFile(h.OwnFile, os.O_RDWR|os.O_APPEND|os.O_CREATE)
 	if err != nil {
 		return fmt.Errorf("record host key: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	if err := f.Chmod(0o600); err != nil {
+	fi, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("record host key: %w", err)
+	}
+	if err := private.Check(h.OwnFile, fi); err != nil {
+		return fmt.Errorf("record host key: %w", err)
+	}
+	if err := private.Tighten(f); err != nil {
 		return fmt.Errorf("record host key: %w", err)
 	}
 	line := knownhosts.Line([]string{knownhosts.Normalize(hostname)}, key) + "\n"
-	if fi, err := f.Stat(); err == nil && fi.Size() > 0 {
+	if fi.Size() > 0 {
 		last := make([]byte, 1)
 		if _, err := f.ReadAt(last, fi.Size()-1); err != nil && !errors.Is(err, io.EOF) {
 			return fmt.Errorf("record host key: %w", err)

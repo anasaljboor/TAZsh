@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/anasaljboor/tazsh/internal/private"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -177,9 +179,20 @@ func TestPermissions(t *testing.T) {
 	}
 	_ = s.Close()
 	for p, want := range map[string]os.FileMode{dir: 0o700, path: 0o600} {
-		if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != want {
-			t.Errorf("%s: mode %v err %v, want %v", p, fi.Mode().Perm(), err, want)
+		fi, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
 		}
+		if runtime.GOOS == "windows" { // no mode bits: the DACL is checked (exact entries: internal/private)
+			if err := private.Check(p, fi); err != nil {
+				t.Errorf("%s: %v", p, err)
+			}
+		} else if fi.Mode().Perm() != want {
+			t.Errorf("%s: mode %v, want %v", p, fi.Mode().Perm(), want)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		return // Windows refuses an open file instead of tightening it: TestOpenToUsersRefused
 	}
 
 	loose := filepath.Join(t.TempDir(), "loose.db")
@@ -309,6 +322,9 @@ func TestForeignSchemaObjectsRefused(t *testing.T) {
 
 func TestSharedOrRedirectedPathRefused(t *testing.T) {
 	t.Run("directory writable by others", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("mode bits do nothing on Windows; TestDatabaseOpenToUsersRefused covers it")
+		}
 		dir := filepath.Join(t.TempDir(), "Application Support") // a space: the hint must survive a paste
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			t.Fatal(err)

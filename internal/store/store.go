@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/anasaljboor/tazsh/internal/core"
+	"github.com/anasaljboor/tazsh/internal/private"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, registered as "sqlite"
 )
@@ -144,32 +145,26 @@ func schema(ctx context.Context, db *sql.DB) (map[string]string, error) {
 	return m, rows.Err() //nolint:wrapcheck // the callers wrap with the path
 }
 
-// prepareDir creates the database directory 0700 and refuses one that another
+// prepareDir creates the database directory private to the user and refuses one that another
 // user owns or can write: they could swap the database or its -wal and -shm files.
 func prepareDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := private.MkdirAll(dir); err != nil {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}
 	fi, err := os.Stat(dir)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}
-	if err := checkOwner(dir, fi); err != nil {
-		return err
-	}
-	if fi.Mode().Perm()&0o022 != 0 {
-		return fmt.Errorf("open %s: directory is writable by other users; run: chmod go-w %q", dir, dir)
-	}
-	return nil
+	return private.Check(dir, fi) //nolint:wrapcheck // its message names the directory and the fix
 }
 
-// prepareFile creates the file 0600, checks that an existing one is a regular
-// file you own and is SQLite, and tightens looser permissions. It never writes file contents.
+// prepareFile creates the file private to the user, checks that an existing one is a regular
+// file you own and is SQLite, and tightens looser permissions on unix. It never writes file contents.
 func prepareFile(path string) error {
 	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
 		return fmt.Errorf("open %s: not a regular file (a symlink?); it was left untouched", path)
 	}
-	f, err := os.OpenFile(filepath.Clean(path), os.O_RDONLY|os.O_CREATE, 0o600)
+	f, err := private.OpenFile(filepath.Clean(path), os.O_RDONLY|os.O_CREATE)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
@@ -178,8 +173,8 @@ func prepareFile(path string) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
-	if err := checkOwner(path, fi); err != nil {
-		return err
+	if err := private.Check(path, fi); err != nil {
+		return err //nolint:wrapcheck // its message names the file and the fix
 	}
 	if fi.Size() > 0 {
 		header := make([]byte, 16)
@@ -187,10 +182,8 @@ func prepareFile(path string) error {
 			return fmt.Errorf("open %s: not a TAZsh database (not an SQLite file); it was left untouched", path)
 		}
 	}
-	if fi.Mode().Perm()&0o077 != 0 {
-		if err := f.Chmod(0o600); err != nil {
-			return fmt.Errorf("open %s: tighten permissions: %w", path, err)
-		}
+	if err := private.Tighten(f); err != nil {
+		return fmt.Errorf("open %s: tighten permissions: %w", path, err)
 	}
 	return nil
 }

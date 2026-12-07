@@ -6,11 +6,13 @@ import (
 	"crypto/rsa"
 	"errors"
 	"fmt"
+	"github.com/anasaljboor/tazsh/internal/private"
 	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -103,8 +105,15 @@ func TestUnknownHostTrustedWithYes(t *testing.T) {
 		}
 	}
 	fi, err := os.Stat(hk.OwnFile)
-	if err != nil || fi.Mode().Perm() != 0o600 {
-		t.Fatalf("own known_hosts: %v %v", fi, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS == "windows" { // no mode bits: the DACL is checked (exact entries: internal/private)
+		if err := private.Check(hk.OwnFile, fi); err != nil {
+			t.Errorf("own known_hosts: %v", err)
+		}
+	} else if fi.Mode().Perm() != 0o600 {
+		t.Errorf("own known_hosts mode %v", fi.Mode().Perm())
 	}
 	if got, _ := os.ReadFile(hk.OwnFile); !strings.HasPrefix(string(got), "[db.example.test]:2222 ssh-ed25519 ") { //nolint:gosec // temp file
 		t.Errorf("recorded line: %q", got)
@@ -257,7 +266,7 @@ func TestRecordKeepsLinesApart(t *testing.T) {
 	if !strings.HasPrefix(string(got), "# no final newline\na.example.test ") {
 		t.Errorf("file = %q", got)
 	}
-	if fi, _ := os.Stat(hk.OwnFile); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(hk.OwnFile); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 { // Windows: no mode bits
 		t.Errorf("mode = %v", fi.Mode().Perm())
 	}
 }

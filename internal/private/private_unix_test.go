@@ -1,6 +1,6 @@
 //go:build unix
 
-package store
+package private
 
 import (
 	"os"
@@ -22,7 +22,7 @@ func (foreignFile) Sys() any           { return &syscall.Stat_t{Uid: uint32(os.G
 
 func TestForeignOwnerGetsChownHint(t *testing.T) {
 	// A space, as in the default macOS path: the hint must still work when pasted into a shell.
-	err := checkOwner("/x/Application Support/tazsh.db", foreignFile{})
+	err := Check("/x/Application Support/tazsh.db", foreignFile{})
 	if err == nil || !strings.Contains(err.Error(), `sudo chown $USER "/x/Application Support/tazsh.db"`) {
 		t.Errorf("err = %v, want the chown hint", err)
 	}
