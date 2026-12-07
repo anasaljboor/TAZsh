@@ -441,7 +441,7 @@ func nameFree(c *core.Catalog, name, self, field string) error {
 }
 
 // keyWarnings checks a key path without reading the file: it only stats it.
-// KeyRef is stored as written; "~/" is expanded here only for the check.
+// KeyRef is stored as written; "~/" ("~\" on Windows) is expanded here only for the check.
 func (a *App) keyWarnings(key string) []*pb.Warning {
 	var ws []*pb.Warning
 	if strings.HasSuffix(key, ".pub") {
@@ -449,7 +449,7 @@ func (a *App) keyWarnings(key string) []*pb.Warning {
 			Message: key + ": this is the public key; use the private key path"})
 	}
 	path := key
-	if rest, ok := strings.CutPrefix(key, "~/"); ok {
+	if rest, ok := core.HomeRelative(key); ok {
 		home, err := a.opt.Paths.Home()
 		if err != nil {
 			return ws

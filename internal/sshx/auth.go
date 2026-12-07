@@ -136,7 +136,7 @@ func (st *authState) agentMethod() ssh.AuthMethod {
 	if timeout <= 0 {
 		timeout = defaultAgentTimeout
 	}
-	conn, err := net.DialTimeout("unix", st.a.AgentSocket, timeout)
+	conn, err := dialAgent(st.a.AgentSocket, timeout)
 	if err != nil {
 		return nil // like OpenSSH: a dead agent socket is skipped
 	}
@@ -303,14 +303,15 @@ func (st *authState) passwordMethod() ssh.AuthMethod {
 	}), maxSecretTries)
 }
 
-// expand resolves a leading "~/" at connect time, so the catalog stores the path as the user wrote it.
+// expand resolves a leading "~/" ("~\" on Windows) at connect time, so the catalog stores the path as the user wrote it.
 func expand(path string) (string, error) {
-	if path != "~" && !strings.HasPrefix(path, "~/") {
+	rest, ok := core.HomeRelative(path)
+	if !ok {
 		return path, nil
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return "", fmt.Errorf("expand %s: %w", path, err)
 	}
-	return filepath.Join(home, strings.TrimPrefix(path, "~")), nil
+	return filepath.Join(home, rest), nil
 }

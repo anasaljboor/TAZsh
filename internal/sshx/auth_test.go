@@ -68,6 +68,7 @@ func TestKeyFile(t *testing.T) {
 func TestKeyFileTildeExpanded(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home) // the home on Windows
 	id, s, _ := keyFile(t, home, "k", "")
 	id.KeyRef = "~/k"
 	ts := sshxtest.New(t, sshxtest.Options{Keys: []ssh.PublicKey{s.PublicKey()}})
@@ -126,20 +127,10 @@ func TestNotAKeyFile(t *testing.T) {
 	}
 }
 
-// serveAgent serves keyring on a unix socket. The socket lives in a short
-// temp path: macOS limits socket paths to 104 bytes.
+// serveAgent serves keyring where the platform's agent listens (agentListener).
 func serveAgent(t *testing.T, keys ...ssh.Signer) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "ag")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "a.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln, sock := agentListener(t)
 	t.Cleanup(func() { _ = ln.Close() })
 	ring := agent.NewKeyring()
 	for _, k := range keys {
@@ -301,15 +292,7 @@ func TestStalledAgentTimesOut(t *testing.T) {
 // stalledAgent accepts connections and never answers.
 func stalledAgent(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "ag")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	ln, err := net.Listen("unix", filepath.Join(dir, "a.sock"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	ln, sock := agentListener(t)
 	var mu sync.Mutex
 	var conns []net.Conn
 	go func() {
@@ -331,7 +314,7 @@ func stalledAgent(t *testing.T) string {
 			_ = c.Close()
 		}
 	})
-	return ln.Addr().String()
+	return sock
 }
 
 func TestThreePasswordTriesThenStop(t *testing.T) {

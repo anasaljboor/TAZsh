@@ -511,6 +511,10 @@ func TestSessionKeyFileErrors(t *testing.T) {
 		}
 		return path
 	}
+	// How the OS words reading a directory ("is a directory"; "Incorrect function." on Windows), with the path as %[1]s.
+	dir := t.TempDir()
+	_, readDir := os.ReadFile(dir) //nolint:gosec // test reads its own temp dir
+	dirText := strings.ReplaceAll(readDir.Error(), dir, "%[1]s")
 	for _, tt := range []struct {
 		name string
 		key  func(t *testing.T, st *sshTest) string
@@ -527,7 +531,7 @@ func TestSessionKeyFileErrors(t *testing.T) {
 			return pub
 		}, pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": %s is not a private key TAZsh can read`},
 		{"directory", func(t *testing.T, st *sshTest) string { return t.TempDir() },
-			pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": read key file %s: read %[1]s: is a directory`},
+			pb.ErrorCode_ERROR_CODE_KEY_FILE_UNREADABLE, `identity "k": read key file %s: ` + dirText},
 		{"wrong passphrase", func(t *testing.T, st *sshTest) string { return encrypted(t, t.TempDir()) },
 			pb.ErrorCode_ERROR_CODE_KEY_PASSPHRASE_WRONG, `identity "k": wrong passphrase for %s (3 attempts)`},
 	} {

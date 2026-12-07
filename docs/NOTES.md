@@ -153,3 +153,18 @@ Hardening notes 5–7 are fixed too:
 7. `CheckName`, `CheckText`, `CheckTag` and `CheckKeyRef` reject bidi controls (U+061C, U+200E/F, U+202A–202E,
    U+2066–2069), on `feat/007b-hostkey-confirm`. Other format characters (the joiner in emoji) stay allowed.
    A stored catalog holding one now fails to load until it is removed.
+
+### 2026-12-07 — spec 008 part 1 (Windows core) on `feat/008-windows-core`
+
+Choices made inside the spec:
+- TAZsh's own `known_hosts` is now checked before it is read or written, **on unix too**: a file another user owns
+  (or, on Windows, that another account can access) is refused, even for a key it already holds.
+- Windows: an existing `%AppData%\tazsh` or database that `Users` can read is refused with an `icacls` command, never
+  re-permissioned. Nothing has been released for Windows, so no existing install should hit this.
+- `SSH_AUTH_SOCK` unset on Windows means the OpenSSH agent pipe; `tazsh connect --dry-run` lists `ssh-agent` there,
+  and a stopped agent service is skipped like a dead socket. There is no way yet to turn the agent off on Windows.
+- `tazsh connect` reads the console size from stdout when stdin has none (Windows only reads it from an output handle).
+- Not checked: whether a plain Windows console (conhost, not Windows Terminal) renders the remote's escape sequences;
+  that needs `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on stdout, which the spec does not mention. The manual check on
+  Windows will show it.
+- Tests that set `HOME` now also set `USERPROFILE`, so on Windows they never read the real `~\.ssh`.

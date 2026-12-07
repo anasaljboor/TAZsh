@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 	_ "modernc.org/sqlite" // to plant a newer schema
@@ -218,11 +219,12 @@ func TestCloseLeavesNoGoroutines(t *testing.T) {
 	if err := a.Close(); err != nil {
 		t.Errorf("second Close: %v", err)
 	}
-	for range 100 {
+	// A goroutine that is ending may still be counted for a moment (longer on Windows): wait, with a bound.
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
 		if runtime.NumGoroutine() <= before {
 			return
 		}
-		runtime.Gosched()
 	}
-	t.Errorf("goroutines: %d before, %d after Close", before, runtime.NumGoroutine())
+	buf := make([]byte, 1<<16)
+	t.Errorf("goroutines: %d before, %d after Close:\n%s", before, runtime.NumGoroutine(), buf[:runtime.Stack(buf, true)])
 }
