@@ -25,6 +25,7 @@ func TestTermPrompterNotATerminal(t *testing.T) {
 }
 
 func TestTermPrompterOnTerminal(t *testing.T) {
+	needPTY(t)
 	screen, tty, err := pty.Open()
 	if err != nil {
 		t.Fatal(err)

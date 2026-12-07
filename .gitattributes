@@ -1,0 +1,2 @@
+# LF everywhere, so golden files, fixtures and generated code compare byte for byte on Windows checkouts.
+* text=auto eol=lf
