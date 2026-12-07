@@ -168,3 +168,25 @@ Choices made inside the spec:
   that needs `ENABLE_VIRTUAL_TERMINAL_PROCESSING` on stdout, which the spec does not mention. The manual check on
   Windows will show it.
 - Tests that set `HOME` now also set `USERPROFILE`, so on Windows they never read the real `~\.ssh`.
+
+### 2026-12-07 — spec 008 part 2 (skeleton and build) on `feat/008-gui-skeleton`, stacked on part 1
+
+Choices made inside the spec:
+- **`gui/` is its own Go module** (`github.com/anasaljboor/tazsh/gui`, `replace` to `../`). Wails needs cgo and
+  GTK 4 / WebKitGTK 6.0 headers on Linux, WebKit on macOS; one module would make the core's `make test lint sec` need
+  them on every runner. The gui module is linted, gosec'd and govulncheck'd by `make gui-lint gui-sec` in the `gui` job.
+  Its Go packages are listed by name, not `./...`: `gui/frontend/node_modules` contains Go files.
+- **Wails v3.0.0**, the latest v3.0.x as the spec says; v3.1.0 is out too. Moving to it is a one-line change, later.
+- **TypeScript 6.0.3**, not 7: typescript-eslint (`<6.1`) and svelte-check (`^5 || ^6`) do not support 7 yet.
+- **Playwright runs in the installed Chrome** (`channel: "chrome"`; all three runners have it). Its own browsers come
+  from a CDN, which `approved_network` does not cover. The app's real engines (WebKit, WebKitGTK, WebView2) are covered
+  by the manual check.
+- **No `gui/bind` yet**: it would be an empty package. Part 3 adds it, with `make test lint sec` running its tests.
+- **`@wailsio/runtime` is not added yet**: nothing calls Go until the bridge (part 3), which pins it to the Go module's version.
+- `make proto` now needs `gui/frontend/node_modules` (the protobuf-es plugin); the Makefile runs `npm ci` when the
+  lock file changes, and the `check` job installs Node.
+- macOS builds set the deployment target to 13.0 (what Go 1.26 targets), so the linker does not warn on every cgo object.
+
+Open question for part 4 (not blocking part 2): Vitest component tests for the sidebar and dialogs need a DOM.
+`jsdom` or `happy-dom` (dev only), or Vitest browser mode (`@vitest/browser-playwright`, in the installed Chrome).
+None is in `approved_dependencies`. I will ask before part 4.
