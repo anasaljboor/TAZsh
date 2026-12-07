@@ -559,3 +559,37 @@ func TestSessionKeyFileErrors(t *testing.T) {
 		})
 	}
 }
+
+// A listener may hold back a session's output (back-pressure, spec 008): the session stops reading
+// from the server meanwhile, and closing it still ends it, because the listener stops waiting on SessionDone.
+func TestPausedOutputStillCloses(t *testing.T) {
+	st := serve(t, sshxtest.Options{}, true)
+	paused := make(chan string, 1)
+	t.Cleanup(st.a.Subscribe(func(e *pb.Event) {
+		if d := e.GetSessionData(); d != nil {
+			select {
+			case paused <- d.GetSessionId():
+			default:
+			}
+			<-st.a.SessionDone(d.GetSessionId())
+		}
+	}))
+	id, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "yes"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-paused:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no output")
+	}
+	must(st.a.CloseSession(ctx, &pb.SessionCloseRequest{SessionId: id}))(t)
+	if e, _ := st.until(t, isClosed); e.GetSessionClosed().GetReason() != pb.CloseReason_CLOSE_REASON_CLOSED {
+		t.Errorf("closed: %v", e)
+	}
+	select {
+	case <-st.a.SessionDone(id):
+	default:
+		t.Error("SessionDone of an ended session is not closed")
+	}
+}

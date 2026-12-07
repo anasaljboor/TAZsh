@@ -38,14 +38,20 @@ var errPromptCancelled = errors.New("cancelled")
 
 type session struct {
 	cancel  context.CancelFunc
+	done    <-chan struct{} // closed once the session is closing or ending
 	closing bool // session.close or App.Close: the end is CLOSE_REASON_CLOSED; guarded by App.mu
 	stdin   *io.PipeWriter
 	resize  chan sshx.Size
 }
 
 // Subscribe calls fn with every event until stop is called. Events of one session come in order,
-// on that session's goroutine: fn must not block for long. It may call Respond and the session
-// methods, but never App.Close: Close waits for the session whose goroutine is running fn.
+// on that session's goroutine. It may call Respond and the session methods, but never App.Close:
+// Close waits for the session whose goroutine is running fn.
+//
+// fn must not block for long, with one exception: blocking on a SessionData event holds back that
+// session's output (back-pressure). The session stops reading from the server, so its output waits
+// there and in the SSH window, not in memory here. Such a wait must also end when SessionDone(id) is
+// closed: the session cannot finish closing while its output is held.
 func (a *App) Subscribe(fn func(*pb.Event)) (stop func()) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -69,6 +75,19 @@ func (a *App) emit(e *pb.Event) {
 	for _, fn := range fns {
 		fn(e)
 	}
+}
+
+// SessionDone is closed once session id is closing (session.close, App.Close) or has ended; for an
+// unknown id it is closed already. A listener holding back the session's output stops waiting then.
+func (a *App) SessionDone(id string) <-chan struct{} {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if s, ok := a.sessions[id]; ok {
+		return s.done
+	}
+	done := make(chan struct{})
+	close(done)
+	return done
 }
 
 // Respond answers the PromptAsk with promptID. An answer to a prompt that is gone
@@ -114,7 +133,7 @@ func (a *App) OpenSession(ctx context.Context, req *pb.SessionOpenRequest) (*pb.
 
 	sctx, cancel := context.WithCancel(context.Background())
 	pr, pw := io.Pipe()
-	ss := &session{cancel: cancel, stdin: pw, resize: make(chan sshx.Size, 1)}
+	ss := &session{cancel: cancel, done: sctx.Done(), stdin: pw, resize: make(chan sshx.Size, 1)}
 	a.mu.Lock()
 	if a.closed {
 		a.mu.Unlock()
