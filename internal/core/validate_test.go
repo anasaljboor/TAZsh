@@ -1,6 +1,7 @@
 package core
 
 import (
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -194,6 +195,26 @@ func TestBidiControlsRejected(t *testing.T) {
 	for _, s := range []string{"\U0001F468" + string(rune(0x200d)) + "\U0001F4BB dev", "caf\u00e9"} {
 		if err := CheckName(s); err != nil {
 			t.Errorf("CheckName(%q) = %v", s, err)
+		}
+	}
+}
+
+func TestHomeRelative(t *testing.T) {
+	windows := filepath.Separator == '\\'
+	for _, tt := range []struct {
+		ref, rest string
+		ok        bool
+	}{
+		{"~", "", true},
+		{"~/.ssh/id_ed25519", ".ssh/id_ed25519", true},
+		{`~\.ssh\id_ed25519`, `.ssh\id_ed25519`, windows}, // a file name on unix
+		{"~deploy/.ssh/id", "", false},                    // another user's home is not expanded
+		{"/keys/id", "", false},
+		{"keys/~/id", "", false},
+	} {
+		rest, ok := HomeRelative(tt.ref)
+		if ok != tt.ok || (ok && rest != tt.rest) {
+			t.Errorf("HomeRelative(%q) = %q, %v; want %q, %v", tt.ref, rest, ok, tt.rest, tt.ok)
 		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
@@ -242,4 +243,19 @@ func CheckKeyRef(ref string) error {
 		return errors.New("KeyRef contains a bidi control character")
 	}
 	return nil
+}
+
+// HomeRelative reports whether a KeyRef starts in the user's home ("~", "~/", and "~\" on Windows),
+// and the rest of the path after it. The home itself is looked up where the key is used.
+func HomeRelative(ref string) (rest string, ok bool) {
+	if ref == "~" {
+		return "", true
+	}
+	if rest, ok := strings.CutPrefix(ref, "~/"); ok {
+		return rest, true
+	}
+	if filepath.Separator == '\\' {
+		return strings.CutPrefix(ref, `~\`)
+	}
+	return "", false
 }

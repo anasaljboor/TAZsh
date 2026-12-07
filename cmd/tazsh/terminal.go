@@ -94,6 +94,9 @@ func isTerminal(f *os.File) bool {
 // terminalSize is f's size, or nil when it has none.
 func terminalSize(f *os.File) *pb.TerminalSize {
 	w, h, err := term.GetSize(int(f.Fd())) //nolint:gosec // a file descriptor fits in an int
+	if err != nil {                        // Windows reads the size only from an output handle, not from stdin
+		w, h, err = term.GetSize(int(os.Stdout.Fd())) //nolint:gosec // a file descriptor fits in an int
+	}
 	if err != nil || w < 0 || h < 0 || w > math.MaxInt32 || h > math.MaxInt32 {
 		return nil
 	}
