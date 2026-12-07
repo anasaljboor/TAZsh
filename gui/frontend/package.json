@@ -16,6 +16,7 @@
     "@sveltejs/vite-plugin-svelte": "7.3.3",
     "eslint": "10.16.0",
     "eslint-plugin-svelte": "3.24.1",
+    "jsdom": "31.0.1",
     "svelte": "5.60.2",
     "svelte-check": "4.7.9",
     "typescript": "6.0.3",
@@ -25,6 +26,8 @@
   },
   "dependencies": {
     "@bufbuild/protobuf": "2.17.0",
-    "@wailsio/runtime": "3.0.0"
+    "@wailsio/runtime": "3.0.0",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
   }
 }

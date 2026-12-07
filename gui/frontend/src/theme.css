@@ -1,0 +1,45 @@
+/* docs/DESIGN.md palette. Dark is primary; light follows the system. */
+:root {
+  --accent: #2dd4bf;
+  --fg: #e5e7eb;
+  --muted: #6b7280;
+  --border: #374151;
+  --selection: #134e4a;
+  --prod: #dc2626;
+  --prod-fg: #ffffff;
+  --staging: #f59e0b;
+  --dev: #22c55e;
+  --error: #f87171;
+  --success: #34d399;
+  --bg: #111827;
+  --panel: #1a2230;
+  /* shortcut: system fonts until Inter and JetBrains Mono are bundled (spec 008 approves the files; NOTES.md asks how to fetch them). */
+  --ui: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: light) {
+  :root {
+    --accent: #0f766e;
+    --fg: #1f2937;
+    --border: #d1d5db;
+    --selection: #ccfbf1;
+    --staging: #b45309;
+    --dev: #15803d;
+    --error: #b91c1c;
+    --success: #047857;
+    --bg: #ffffff;
+    --panel: #f3f4f6;
+    color-scheme: light;
+  }
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font: 13px/1.4 var(--ui);
+  color: var(--fg);
+  background: var(--bg);
+  user-select: none;
+}
