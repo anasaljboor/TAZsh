@@ -48,7 +48,7 @@ adapters      cmd/tazsh    gui/bind (Wails)     bind/mobile (gomobile; C-library
 app API             app/   Call · Subscribe · Respond, protobuf messages
                            |
 domain       internal/core   internal/store   internal/sshx   internal/importer
-             internal/vault (010)   internal/sync (013+)   internal/workspace (011)
+             internal/vault (011)   internal/sync (014+)   internal/workspace (012)
 ```
 
 - **`internal/*` (domain):** pure logic, tested in isolation. Already exists for catalog, storage, SSH and import.
@@ -126,7 +126,7 @@ Small Go interfaces each platform implements:
 - **Import:** `~/.ssh/config` (done), later Termius, Tabby, PuTTY, Royal TSX exports.
 - **Export:** documented open format (JSON or TOML) and plain ssh config.
 
-## Vault (spec 010)
+## Vault (spec 011)
 
 - Local, encrypted file holding private keys, passwords and passphrases. Optional: users can keep using ssh-agent,
   1Password/Bitwarden SSH agents and plain key files.
@@ -134,7 +134,7 @@ Small Go interfaces each platform implements:
 - Versioned format; any change needs a decision record in `docs/decisions/` and a line-by-line human review (CLAUDE.md).
 - The security-audit skill runs on every vault change before merge.
 
-## Sync between devices (specs 013–014, optional)
+## Sync between devices (specs 014–015, optional)
 
 - **Off by default.** One device works fully on its own.
 - **Device identity:** each device has its own key pair. A new device joins by **scanning a QR code** on an existing one;

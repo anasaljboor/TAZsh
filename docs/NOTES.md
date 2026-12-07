@@ -105,6 +105,14 @@ Choices made inside the spec:
 - Key-file errors (missing file, wrong passphrase) are UNAVAILABLE, not AUTH_FAILED: typing them would change
   their text. Marked `shortcut:` in app/session.go.
 
+### 2026-12-06 — spec 008 drafted and decided
+
+`docs/specs/008-desktop-slice.md` is `status: ready` after the owner's decisions: Wails v3 (CLAUDE.md corrected), Windows
+in 008 with the core fixes it needs (private-file ACLs, the OpenSSH agent named pipe, CLI resize polling, LF line endings),
+a "Connect to PROD?" dialog with Cancel as the default, and TypeScript types generated from `proto/` (protobuf-es).
+Frontend dependencies, go-winio and npm registry access are approved by merging the spec PR.
+Spotted while reading: `ARCHITECTURE.md` titles the vault section "spec 010" but its roadmap lists the vault as 011. Resolved 2026-12-06 in this PR: the roadmap table was right; ARCHITECTURE.md headings fixed to vault 011, sync 014–015, workspace 012.
+
 ### 2026-12-06 — spec 007b on `feat/007b-sanitise`, `-hostkey-confirm`, `-key-errors`, `-proto-check` (stacked)
 
 Choices made inside the spec:
