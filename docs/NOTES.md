@@ -263,3 +263,34 @@ Choices made inside the spec:
   The JS string a password field holds cannot be wiped (as part 3 noted for the base64 copy).
 - Not checked: the dialogs in WebKit, WebKitGTK and WebView2 (`inert` needs Safari 15.5+; macOS 13 has 16), and the
   manual check through the e2e bastion.
+
+### 2026-12-08 — spec 008 part 6 (WebView security) on `feat/008-webview-security`
+
+Choices made inside the spec:
+- **CSP** is a `<meta>` tag the Vite build adds to `index.html` (the dev server is left without one: its HMR
+  client is inline). Everything is `'self'`. Frames, workers, objects, `<base>` and form posts are `'none'`.
+  Fonts are never inlined as `data:` URLs.
+  - One exception, approved by the owner: `style-src-elem 'self' 'unsafe-inline'`, because xterm.js writes
+    `<style>` elements for cell size and colours. See `docs/decisions/2026-12-08-csp-style-elements.md`.
+- **Navigation:** Wails v3.0.0 has no hook that can refuse a navigation or a new window. So the page itself:
+  - turns `window.open` into a no-op;
+  - stops file and URL drops (a drop would navigate the WebView);
+  - stops clicks on links;
+  - gives xterm a link handler that does nothing, so OSC 8 links from the server are not clickable.
+- **Lint rules** in `gui/frontend/src`:
+  - `{@html}`, `innerHTML`/`outerHTML`, `insertAdjacentHTML`, `createContextualFragment`, `DOMParser`,
+    `document.write`;
+  - `<iframe>`, `<frame>`, `<object>` and `<embed>`, in markup and through `createElement` (`<script>` too);
+  - `eval`, `new Function`, and `console` (a log could carry a secret).
+- **Dev tools** are off in release builds through Wails' `production` build tag, which `make gui` sets, on all
+  three platforms.
+- **Tests:** hostile strings (HTML payloads, and the terminal escapes from `app/clean_test.go`) go through the
+  sidebar, search, tab, every dialog, the notice, the status line and the session's end. Rendering one host name
+  with `{@html}` makes that test fail.
+  - The CSP test checks that remote scripts, inline scripts, remote fonts, remote connections, frames and string
+    evaluation are refused, and that no request leaves the page.
+  - Terminal output with OSC 0/2/52/8 leaves the title, the clipboard and the page unchanged.
+  - Playwright's own `evaluate` is exempt from the CSP, so eval is tested with a string `setTimeout`.
+- Not checked: the CSP in WebKit, WebKitGTK and WebView2. Wails sends events by running script in the page
+  natively, which a CSP does not govern on any of the three. The manual check will show whether events still
+  arrive. Also not checked: navigation by drag-and-drop in the real engines.

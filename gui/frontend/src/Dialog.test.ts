@@ -10,7 +10,7 @@ let app: ReturnType<typeof mount> | undefined;
 afterEach(() => {
   if (app) unmount(app);
   app = undefined;
-  document.body.innerHTML = "";
+  document.body.replaceChildren();
 });
 
 function render(q: Ask) {

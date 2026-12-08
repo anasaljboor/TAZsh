@@ -9,7 +9,7 @@ import Sidebar from "./Sidebar.svelte";
 let app: ReturnType<typeof mount> | undefined;
 afterEach(() => {
   if (app) unmount(app);
-  document.body.innerHTML = "";
+  document.body.replaceChildren();
 });
 
 function render(catalog: GetCatalogResponse) {
