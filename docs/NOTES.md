@@ -241,4 +241,6 @@ Choices made inside the spec:
 - Fonts: Inter and JetBrains Mono are approved as files, but the only approved network is the npm registry.
   Options: `@fontsource/inter` and `@fontsource/jetbrains-mono` from npm (a package each), or the owner commits
   the files. System fonts until then (a `shortcut:` in `src/theme.css`).
+  Resolved 2026-12-08 in #18: the owner chose `@fontsource/inter` and `@fontsource/jetbrains-mono` (5.3.1, OFL,
+  no dependencies), weights 400/600/700 and 400/700, bundled; `main.ts` waits for the mono font before xterm opens.
 - The catalog loads once at start; a host added from the CLI shows after a restart (010 brings editing in the GUI).

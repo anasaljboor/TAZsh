@@ -13,7 +13,7 @@
   --success: #34d399;
   --bg: #111827;
   --panel: #1a2230;
-  /* shortcut: system fonts until Inter and JetBrains Mono are bundled (spec 008 approves the files; NOTES.md asks how to fetch them). */
+  /* Inter and JetBrains Mono are bundled (@fontsource, OFL); the rest is for scripts they lack. */
   --ui: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace;
   color-scheme: dark;
