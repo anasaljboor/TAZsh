@@ -22,7 +22,7 @@ export const fixture: GetCatalogResponse = create(GetCatalogResponseSchema, {
   },
   resolutions: [
     { hostId: "h1", config: {} },
-    { hostId: "h2", config: { env: Env.PROD } },
+    { hostId: "h2", config: { env: Env.PROD, jumpChain: [{ hostId: "h1", path: "acme / bastion" }] } },
     { hostId: "h3", config: { env: Env.STAGING } },
     { hostId: "h4", config: { env: Env.DEV } },
     { hostId: "h5", error: { code: ErrorCode.INVALID_ARGUMENT, message: "jump host loops" } },

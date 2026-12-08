@@ -227,6 +227,7 @@ Choices made inside the spec:
 Choices made inside the spec:
 - **No prompts yet:** `session.open` goes with `interactive: false` until part 5's dialogs, so an unknown host key
   fails with the app's "connect once from a terminal" error; a `PromptAsk` that still arrives is cancelled.
+  Resolved 2026-12-08 in part 5 (`feat/008-dialogs`): sessions open with `interactive: true`; prompts are dialogs.
 - **Search** is a substring match of every term on path, address and tags, not the TUI's fuzzy ranking (a `shortcut:`
   in `src/catalog.ts`). If both front ends must rank the same way, search moves into `app/`.
 - **Group env** is the group's own setting, as the TUI shows it: a coloured dot plus the env word (colour and text).
@@ -244,3 +245,21 @@ Choices made inside the spec:
   Resolved 2026-12-08 in #18: the owner chose `@fontsource/inter` and `@fontsource/jetbrains-mono` (5.3.1, OFL,
   no dependencies), weights 400/600/700 and 400/700, bundled; `main.ts` waits for the mono font before xterm opens.
 - The catalog loads once at start; a host added from the CLI shows after a restart (010 brings editing in the GUI).
+
+### 2026-12-08 — spec 008 part 5 (dialogs) on `feat/008-dialogs`
+
+Choices made inside the spec:
+- **One question per keyboard-interactive dialog:** `app/` sends each server question as its own `PromptAsk`, after a
+  `Notice` with the server's text. The dialog shows the latest notice of this connect above its one field.
+- **Errors with their own dialog:** `HOST_KEY_MISMATCH`, `KEY_FILE_UNREADABLE`, `KEY_PASSPHRASE_WRONG` (with Try
+  again) and `AUTH_FAILED` (with what was tried). Every other connect error stays in the tab bar and status line.
+- **PROD is checked with `host.resolve` at connect time,** not from the catalog loaded at start, so a change made
+  from the CLI is seen. On "close the open session and connect another", PROD is asked before the open one closes.
+- **Focus:** the window is `inert` while a dialog is open (nothing behind it takes keys or clicks), Tab wraps inside
+  the dialog, and focus goes back to where it was when the last dialog closes. Chrome drops focus inside a subtree
+  that becomes inert, so the App records it before the first dialog opens.
+- **Questions of a session that ended are dropped** (an answer could no longer be used).
+- **Secrets:** the answer's bytes are zeroed after `Respond`, and the field is emptied on submit and on close.
+  The JS string a password field holds cannot be wiped (as part 3 noted for the base64 copy).
+- Not checked: the dialogs in WebKit, WebKitGTK and WebView2 (`inert` needs Safari 15.5+; macOS 13 has 16), and the
+  manual check through the e2e bastion.

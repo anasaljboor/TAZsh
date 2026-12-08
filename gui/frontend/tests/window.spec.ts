@@ -1,14 +1,22 @@
 import { expect, test, type Page } from "@playwright/test";
-import { CloseReason } from "../src/gen/tazsh/v1/session_pb";
+import { ErrorCode } from "../src/gen/tazsh/v1/error_pb";
+import { CloseReason, PromptKind } from "../src/gen/tazsh/v1/session_pb";
 import { fake } from "./fake";
 
 const rows = (page: Page) => page.locator(".xterm-rows");
 
-// Keyboard only: open acme, then acme / prod, then Enter on db-1.
-async function connectDb1(page: Page) {
+// Keyboard only: open acme, then acme / prod, then Enter on db-1 (PROD: the dialog asks first).
+async function pickDb1(page: Page) {
   await page.goto("/");
   await expect(page.getByRole("treeitem").first()).toContainText("acme");
   for (const k of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "Enter"]) await page.keyboard.press(k);
+}
+
+async function connectDb1(page: Page) {
+  await pickDb1(page);
+  await expect(page.getByRole("alertdialog", { name: "Connect to PROD?" })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter"); // on "Connect to PROD"
 }
 
 test("connect a host: the tab names it with its env, output shows, keys go to the session, the end is shown", async ({ page }) => {
@@ -16,7 +24,7 @@ test("connect a host: the tab names it with its env, output shows, keys go to th
   await connectDb1(page);
 
   await expect.poll(() => app.calls("session.open")).toHaveLength(1);
-  expect(app.calls("session.open")[0]).toMatchObject({ hostRef: "h2", pty: true, interactive: false });
+  expect(app.calls("session.open")[0]).toMatchObject({ hostRef: "h2", pty: true, interactive: true });
   const tab = page.getByLabel("Session", { exact: true });
   await expect(tab).toContainText("acme / prod / db-1");
   await expect(tab).toContainText("PROD");
@@ -34,7 +42,51 @@ test("connect a host: the tab names it with its env, output shows, keys go to th
   await expect(page.getByText("Session exited with code 3.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Reconnect" })).toBeFocused();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("alertdialog", { name: "Connect to PROD?" })).toBeVisible(); // asked again on reconnect
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
   await expect.poll(() => app.calls("session.open")).toHaveLength(2);
+});
+
+test("Connect to PROD: a reflex Enter cancels, nothing opens, and focus goes back to the host", async ({ page }) => {
+  const app = await fake(page);
+  await pickDb1(page);
+  const ask = page.getByRole("alertdialog", { name: "Connect to PROD?" });
+  await expect(ask).toContainText("via acme / bastion");
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeHidden();
+  await expect(page.getByRole("tree")).toBeFocused();
+  await expect(page.getByRole("tree")).toHaveAttribute("aria-activedescendant", "h-h2");
+  await page.keyboard.press("Enter");
+  await expect(ask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  expect(app.calls("session.open")).toHaveLength(0);
+});
+
+test("an unknown host key is asked in a dialog while connecting; trusting answers with the fingerprint shown", async ({ page }) => {
+  const fingerprint = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
+  const app = await fake(page, { ask: { kind: PromptKind.HOST_KEY, hostKey: { host: "[192.0.2.10]:22", type: "ssh-ed25519", fingerprint } } });
+  await connectDb1(page);
+  const ask = page.getByRole("dialog", { name: "Trust this host key?" });
+  await expect(ask).toContainText(fingerprint);
+  await expect(ask).toContainText("acme / prod / db-1");
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await ask.getByRole("button", { name: "Trust this key" }).click();
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to acme / prod / db-1");
+  expect(app.answers).toEqual([{ promptId: "p1", answer: expect.objectContaining({ confirmFingerprint: fingerprint, cancel: false }) }]);
+});
+
+test("a host-key mismatch shows the panel with no way to continue", async ({ page }) => {
+  await fake(page, { fail: { "session.open": { code: ErrorCode.HOST_KEY_MISMATCH, message: "HOST KEY MISMATCH",
+    hostKeyMismatch: { host: "[10.0.0.5]:22", type: "ssh-ed25519", fingerprint: "SHA256:new",
+      known: [{ file: "/home/me/.tazsh/known_hosts", line: 3, type: "ssh-ed25519", fingerprint: "SHA256:old" }] } } } });
+  await connectDb1(page);
+  const panel = page.getByRole("alertdialog", { name: "Host key mismatch" });
+  await expect(panel).toContainText("/home/me/.tazsh/known_hosts:3");
+  await expect(panel.getByRole("button")).toHaveText(["Close"]);
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeHidden();
 });
 
 test("connecting another host asks first; Cancel is the default and Escape keeps the session", async ({ page }) => {
@@ -74,7 +126,10 @@ for (const scheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 960, height: 540 });
     const app = await fake(page);
-    await connectDb1(page);
+    await pickDb1(page);
+    await expect(page).toHaveScreenshot(`prod-dialog-${scheme}.png`, { maxDiffPixelRatio: 0.01 });
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
     await app.emit({ event: { case: "sessionData", value: { sessionId: "s1", data: new TextEncoder().encode("Last login: never\r\ndb-1$ ") } } });
     await expect(rows(page)).toContainText("db-1$");
     await page.keyboard.press("F6");

@@ -1,16 +1,18 @@
 <script lang="ts">
-  // The window (spec 008, Part 4): sidebar, one terminal tab, status line.
-  import { onMount } from "svelte";
+  // The window (spec 008, Parts 4 and 5): sidebar, one terminal tab, status line, and dialogs one at a time.
+  import { onMount, tick } from "svelte";
   import { CallFailed, type Bridge } from "./bridge";
+  import Dialog, { dialogErrors, type Ask } from "./Dialog.svelte";
   import EnvBadge from "./EnvBadge.svelte";
   import { envName } from "./catalog";
   import {
-    GetCatalogRequestSchema, GetCatalogResponseSchema, type GetCatalogResponse, type Host,
+    Env, GetCatalogRequestSchema, GetCatalogResponseSchema, ResolveHostRequestSchema, ResolveHostResponseSchema,
+    type GetCatalogResponse, type Host,
   } from "./gen/tazsh/v1/catalog_pb";
   import {
     CloseReason, SessionCloseRequestSchema, SessionCloseResponseSchema, SessionInputRequestSchema,
     SessionInputResponseSchema, SessionOpenRequestSchema, SessionOpenResponseSchema, SessionResizeRequestSchema,
-    SessionResizeResponseSchema, type SessionClosed,
+    PromptKind, SessionResizeResponseSchema, type SessionClosed,
   } from "./gen/tazsh/v1/session_pb";
   import Sidebar from "./Sidebar.svelte";
   import Terminal from "./Terminal.svelte";
@@ -24,6 +26,8 @@
   let status = $state({ text: "", error: false });
   let replacing = $state<Host>(); // asked: close the open session to connect this host?
   let help = $state(false);
+  let dialogs = $state.raw<Ask[]>([]); // the first is shown; the rest wait their turn
+  let notice = ""; // the server's latest text while connecting: shown above its keyboard-interactive questions
   let sidebar: Sidebar;
   let term: Terminal;
   let reconnectBtn = $state<HTMLButtonElement>();
@@ -50,6 +54,36 @@
     }
   }
 
+  let back: HTMLElement | null = null; // focus before the first dialog: inert would drop it
+  function setDialogs(list: Ask[]) {
+    if (!dialogs.length && list.length) back = document.activeElement as HTMLElement | null;
+    const restore = dialogs.length > 0 && !list.length ? back : null;
+    dialogs = list;
+    if (restore) void tick().then(() => restore.focus()); // once the window is no longer inert
+  }
+  const show = (q: Ask) => setDialogs([...dialogs, q]);
+  const hide = (q: Ask) => setDialogs(dialogs.filter((d) => d !== q));
+  /** Drops the questions of a session that ended: their answers can no longer be used. */
+  const dropPrompts = () => setDialogs(dialogs.filter((d) => d.kind !== "prompt"));
+
+  /** Asks "Connect to PROD?" when the host resolves to prod now; false: do not connect. */
+  async function confirmProd(host: Host): Promise<boolean> {
+    let cfg;
+    try {
+      cfg = (await bridge.call("host.resolve", [ResolveHostRequestSchema, { hostRef: host.id }], ResolveHostResponseSchema)).config;
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+    if (cfg?.env !== Env.PROD) return true;
+    const ok = await new Promise<boolean>((done) => {
+      const q: Ask = { kind: "prod", path: host.path, route: cfg.jumpChain.map((j) => j.path), done: (ok) => (hide(q), done(ok)) };
+      show(q);
+    });
+    if (!ok) status = { text: `Not connected to ${host.path}`, error: false };
+    return ok;
+  }
+
   function connect(host: Host) {
     if (tab && tab.state !== "ended") {
       replacing = host; // tabs come in 009: one session at a time
@@ -58,16 +92,18 @@
     void open(host);
   }
 
-  async function open(host: Host) {
+  async function open(host: Host, confirmed = false) {
     const res = resolution(host);
     if (res?.error) return fail(new CallFailed(res.error));
+    if (!confirmed && !(await confirmProd(host))) return;
+    notice = "";
     tab = { host, state: "connecting" };
     const t = tab; // the $state proxy: compared below to see whether another connect replaced it
     term.reset();
     status = { text: `Connecting to ${host.path}…`, error: false };
     const call = bridge.call("session.open", [SessionOpenRequestSchema, {
       hostRef: host.id, pty: true, size: term.size(),
-      interactive: false, // shortcut: no prompts until Part 5's dialogs; unknown host keys fail with "connect once from a terminal"
+      interactive: true,
     }], SessionOpenResponseSchema);
     opening = call.catch(() => {});
     try {
@@ -78,8 +114,14 @@
       status = { text: `Connected to ${host.path}`, error: false };
       term.focus();
     } catch (e) {
-      if (tab === t) end(e instanceof CallFailed ? e.error.message : String(e), false);
+      if (tab !== t) return;
+      dropPrompts();
+      end(e instanceof CallFailed ? e.error.message : String(e), false);
       fail(e);
+      if (e instanceof CallFailed && dialogErrors.has(e.error.code)) {
+        const q: Ask = { kind: "error", path: host.path, error: e.error, done: (retry) => (hide(q), retry && void open(host)) };
+        show(q);
+      }
     }
   }
 
@@ -90,9 +132,9 @@
   async function replace(ok: boolean) {
     const host = replacing!;
     replacing = undefined;
-    if (!ok) return void sidebar.focus();
+    if (!ok || !(await confirmProd(host))) return void sidebar.focus();
     if (tab?.id && tab.state === "open") await close(tab.id);
-    void open(host);
+    void open(host, true);
   }
 
   function end(text: string, ok: boolean) {
@@ -135,6 +177,7 @@
   }
 
   function key(e: KeyboardEvent) {
+    if (dialogs.length) return; // the dialog takes the keys
     if (help) {
       if (e.key === "Escape" || e.key === "?") help = false;
       e.preventDefault();
@@ -167,11 +210,21 @@
         if (e.value.sessionId !== tab?.id) await opening; // it may come before session.open returns
         if (e.value.sessionId !== tab?.id) return;
         if (e.case === "sessionData") await term.write(e.value.data);
-        else ended(e.value);
+        else {
+          dropPrompts();
+          ended(e.value);
+        }
       } else if (e.case === "notice") {
+        notice = e.value.message;
         status = { text: e.value.message, error: false };
       } else if (e.case === "promptAsk") {
-        await bridge.respond(e.value.promptId, { cancel: true }).catch(fail); // shortcut: dialogs come in Part 5
+        // Not held for `opening`: session.open waits for this answer. One session at a time (tabs are 009).
+        const ask = e.value;
+        const q: Ask = {
+          kind: "prompt", path: tab?.host.path ?? "", ask, notice: ask.kind === PromptKind.KEYBOARD_INTERACTIVE ? notice : undefined,
+          done: (a) => (hide(q), bridge.respond(ask.promptId, a).catch(fail)),
+        };
+        show(q);
       }
     });
   });
@@ -179,7 +232,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="window">
+<div class="window" inert={dialogs.length > 0}>
   <Sidebar bind:this={sidebar} {catalog} onconnect={connect} />
   <main>
     {#if tab}
@@ -214,6 +267,12 @@
     <span class="keys">{catalog?.catalog?.hosts.length ?? 0} hosts · F6 switch pane · ? keys</span>
   </footer>
 </div>
+
+{#if dialogs[0]}
+  {#key dialogs[0]}
+    <Dialog q={dialogs[0]} />
+  {/key}
+{/if}
 
 {#if help}
   <div class="help" role="dialog" aria-modal="true" aria-label="Keyboard">
