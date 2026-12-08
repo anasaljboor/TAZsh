@@ -51,6 +51,10 @@ message SessionOpenRequest {
   TerminalSize size = 4; // pty only
   string term = 5; // TERM for the remote; "": xterm-256color
   bool interactive = 6; // prompts may be asked; false: unknown host keys fail with HOST_KEY_UNKNOWN
+  // open_ref is the caller's name for this open, echoed on its PromptAsk and Notice events: they come
+  // before the response, so a front end can tell which open asks before it knows the session id.
+  // At most 64 bytes; "": not echoed.
+  string open_ref = 7;
 }
 
 message SessionOpenResponse {
@@ -127,6 +131,7 @@ message PromptAsk {
   string message = 4; // the full question, ready to show
   bool secret = 5; // do not echo the answer
   HostKey host_key = 6; // PROMPT_KIND_HOST_KEY only
+  string open_ref = 7; // SessionOpenRequest.open_ref of the session that asks
 }
 
 // PromptAnswer is the user's answer.
@@ -144,6 +149,7 @@ message PromptAnswer {
 message Notice {
   string session_id = 1;
   string message = 2;
+  string open_ref = 3; // SessionOpenRequest.open_ref of the session it comes from
 }
 
 // Event is what App.Subscribe delivers.

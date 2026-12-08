@@ -141,3 +141,17 @@ test("key and auth errors: the identity and path, try again for a wrong passphra
   expect([...d.dialog.querySelectorAll("li")].map((l) => l.textContent)).toEqual(["ssh-agent", "password"]);
   app = undefined;
 });
+
+test("a held Enter does not submit the question: only a fresh press does (audit run-5, hardening 10)", () => {
+  const { dialog } = render({
+    kind: "prompt", path: "homelab / pi", done: vi.fn(async () => {}), ask: prompt(PromptKind.PASSWORD, { message: "Password: ", secret: true }),
+  });
+  const input = dialog.querySelector("input")!;
+  const enter = (repeat: boolean) => {
+    const e = new KeyboardEvent("keydown", { key: "Enter", repeat, bubbles: true, cancelable: true });
+    input.dispatchEvent(e);
+    return e.defaultPrevented; // a cancelled Enter keydown does not submit the form
+  };
+  expect(enter(true)).toBe(true);
+  expect(enter(false)).toBe(false);
+});

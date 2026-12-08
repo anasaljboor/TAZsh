@@ -16,7 +16,7 @@ function fake(reply: (method: string, request: Uint8Array) => Promise<Uint8Array
     onEvent: (l) => ((listener = l), () => {}),
   };
   const emit = (...events: Parameters<typeof create<typeof EventSchema>>[1][]) =>
-    events.forEach((e) => listener(toBase64(toBinary(EventSchema, create(EventSchema, e)))));
+    events.map((e) => listener(toBase64(toBinary(EventSchema, create(EventSchema, e)))) as unknown as Promise<void>);
   return { t, sent, emit };
 }
 
@@ -75,4 +75,14 @@ test("events arrive in order; output is acknowledged only once written", async (
 test("base64 round-trips every byte value", () => {
   const all = Uint8Array.from({ length: 256 * 300 }, (_, i) => i % 256);
   expect(fromBase64(toBase64(all))).toEqual(all);
+});
+
+test("output is acknowledged even when the handler fails: the session's output never stalls (audit run-5, hardening 5)", async () => {
+  const { t, sent, emit } = fake(async () => new Uint8Array());
+  createBridge(t).onEvent(() => {
+    throw new Error("render failed");
+  });
+  const [done] = emit({ event: { case: "sessionData", value: { sessionId: "s1", data: new Uint8Array(3) } } });
+  await expect(done).rejects.toThrow("render failed"); // still reported
+  expect(sent.acks).toEqual([["s1", 3]]);
 });

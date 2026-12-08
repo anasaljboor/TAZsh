@@ -447,13 +447,17 @@ func (x *TerminalSize) GetRows() int32 {
 // any questions on the way (PromptAsk events, or the in-process Prompter); a failure to
 // connect is its error. Output and the end arrive as events.
 type SessionOpenRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HostRef       string                 `protobuf:"bytes,1,opt,name=host_ref,json=hostRef,proto3" json:"host_ref,omitempty"`
-	Command       string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // "": a login shell
-	Pty           bool                   `protobuf:"varint,3,opt,name=pty,proto3" json:"pty,omitempty"`
-	Size          *TerminalSize          `protobuf:"bytes,4,opt,name=size,proto3" json:"size,omitempty"`                // pty only
-	Term          string                 `protobuf:"bytes,5,opt,name=term,proto3" json:"term,omitempty"`                // TERM for the remote; "": xterm-256color
-	Interactive   bool                   `protobuf:"varint,6,opt,name=interactive,proto3" json:"interactive,omitempty"` // prompts may be asked; false: unknown host keys fail with HOST_KEY_UNKNOWN
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	HostRef     string                 `protobuf:"bytes,1,opt,name=host_ref,json=hostRef,proto3" json:"host_ref,omitempty"`
+	Command     string                 `protobuf:"bytes,2,opt,name=command,proto3" json:"command,omitempty"` // "": a login shell
+	Pty         bool                   `protobuf:"varint,3,opt,name=pty,proto3" json:"pty,omitempty"`
+	Size        *TerminalSize          `protobuf:"bytes,4,opt,name=size,proto3" json:"size,omitempty"`                // pty only
+	Term        string                 `protobuf:"bytes,5,opt,name=term,proto3" json:"term,omitempty"`                // TERM for the remote; "": xterm-256color
+	Interactive bool                   `protobuf:"varint,6,opt,name=interactive,proto3" json:"interactive,omitempty"` // prompts may be asked; false: unknown host keys fail with HOST_KEY_UNKNOWN
+	// open_ref is the caller's name for this open, echoed on its PromptAsk and Notice events: they come
+	// before the response, so a front end can tell which open asks before it knows the session id.
+	// At most 64 bytes; "": not echoed.
+	OpenRef       string `protobuf:"bytes,7,opt,name=open_ref,json=openRef,proto3" json:"open_ref,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -528,6 +532,13 @@ func (x *SessionOpenRequest) GetInteractive() bool {
 		return x.Interactive
 	}
 	return false
+}
+
+func (x *SessionOpenRequest) GetOpenRef() string {
+	if x != nil {
+		return x.OpenRef
+	}
+	return ""
 }
 
 type SessionOpenResponse struct {
@@ -1047,6 +1058,7 @@ type PromptAsk struct {
 	Message       string                 `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`                // the full question, ready to show
 	Secret        bool                   `protobuf:"varint,5,opt,name=secret,proto3" json:"secret,omitempty"`                 // do not echo the answer
 	HostKey       *HostKey               `protobuf:"bytes,6,opt,name=host_key,json=hostKey,proto3" json:"host_key,omitempty"` // PROMPT_KIND_HOST_KEY only
+	OpenRef       string                 `protobuf:"bytes,7,opt,name=open_ref,json=openRef,proto3" json:"open_ref,omitempty"` // SessionOpenRequest.open_ref of the session that asks
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1123,6 +1135,13 @@ func (x *PromptAsk) GetHostKey() *HostKey {
 	return nil
 }
 
+func (x *PromptAsk) GetOpenRef() string {
+	if x != nil {
+		return x.OpenRef
+	}
+	return ""
+}
+
 // PromptAnswer is the user's answer.
 // SECRET: for passphrases and passwords it carries the secret in plaintext. It is the only
 // message that ever does. Never log it, keep it no longer than needed, zero it after use.
@@ -1193,6 +1212,7 @@ type Notice struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	Message       string                 `protobuf:"bytes,2,opt,name=message,proto3" json:"message,omitempty"`
+	OpenRef       string                 `protobuf:"bytes,3,opt,name=open_ref,json=openRef,proto3" json:"open_ref,omitempty"` // SessionOpenRequest.open_ref of the session it comes from
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1237,6 +1257,13 @@ func (x *Notice) GetSessionId() string {
 func (x *Notice) GetMessage() string {
 	if x != nil {
 		return x.Message
+	}
+	return ""
+}
+
+func (x *Notice) GetOpenRef() string {
+	if x != nil {
+		return x.OpenRef
 	}
 	return ""
 }
@@ -1374,14 +1401,15 @@ const file_tazsh_v1_session_proto_rawDesc = "" +
 	"\x04hops\x18\x01 \x03(\v2\r.tazsh.v1.HopR\x04hops\"6\n" +
 	"\fTerminalSize\x12\x12\n" +
 	"\x04cols\x18\x01 \x01(\x05R\x04cols\x12\x12\n" +
-	"\x04rows\x18\x02 \x01(\x05R\x04rows\"\xbd\x01\n" +
+	"\x04rows\x18\x02 \x01(\x05R\x04rows\"\xd8\x01\n" +
 	"\x12SessionOpenRequest\x12\x19\n" +
 	"\bhost_ref\x18\x01 \x01(\tR\ahostRef\x12\x18\n" +
 	"\acommand\x18\x02 \x01(\tR\acommand\x12\x10\n" +
 	"\x03pty\x18\x03 \x01(\bR\x03pty\x12*\n" +
 	"\x04size\x18\x04 \x01(\v2\x16.tazsh.v1.TerminalSizeR\x04size\x12\x12\n" +
 	"\x04term\x18\x05 \x01(\tR\x04term\x12 \n" +
-	"\vinteractive\x18\x06 \x01(\bR\vinteractive\"4\n" +
+	"\vinteractive\x18\x06 \x01(\bR\vinteractive\x12\x19\n" +
+	"\bopen_ref\x18\a \x01(\tR\aopenRef\"4\n" +
 	"\x13SessionOpenResponse\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\"Z\n" +
@@ -1415,7 +1443,7 @@ const file_tazsh_v1_session_proto_rawDesc = "" +
 	"\aHostKey\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04type\x18\x02 \x01(\tR\x04type\x12 \n" +
-	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\"\xd1\x01\n" +
+	"\vfingerprint\x18\x03 \x01(\tR\vfingerprint\"\xec\x01\n" +
 	"\tPromptAsk\x12\x1b\n" +
 	"\tprompt_id\x18\x01 \x01(\tR\bpromptId\x12\x1d\n" +
 	"\n" +
@@ -1423,15 +1451,17 @@ const file_tazsh_v1_session_proto_rawDesc = "" +
 	"\x04kind\x18\x03 \x01(\x0e2\x14.tazsh.v1.PromptKindR\x04kind\x12\x18\n" +
 	"\amessage\x18\x04 \x01(\tR\amessage\x12\x16\n" +
 	"\x06secret\x18\x05 \x01(\bR\x06secret\x12,\n" +
-	"\bhost_key\x18\x06 \x01(\v2\x11.tazsh.v1.HostKeyR\ahostKey\"o\n" +
+	"\bhost_key\x18\x06 \x01(\v2\x11.tazsh.v1.HostKeyR\ahostKey\x12\x19\n" +
+	"\bopen_ref\x18\a \x01(\tR\aopenRef\"o\n" +
 	"\fPromptAnswer\x12\x16\n" +
 	"\x06answer\x18\x01 \x01(\fR\x06answer\x12\x16\n" +
 	"\x06cancel\x18\x02 \x01(\bR\x06cancel\x12/\n" +
-	"\x13confirm_fingerprint\x18\x03 \x01(\tR\x12confirmFingerprint\"A\n" +
+	"\x13confirm_fingerprint\x18\x03 \x01(\tR\x12confirmFingerprint\"\\\n" +
 	"\x06Notice\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x18\n" +
-	"\amessage\x18\x02 \x01(\tR\amessage\"\xf0\x01\n" +
+	"\amessage\x18\x02 \x01(\tR\amessage\x12\x19\n" +
+	"\bopen_ref\x18\x03 \x01(\tR\aopenRef\"\xf0\x01\n" +
 	"\x05Event\x12:\n" +
 	"\fsession_data\x18\x01 \x01(\v2\x15.tazsh.v1.SessionDataH\x00R\vsessionData\x12@\n" +
 	"\x0esession_closed\x18\x02 \x01(\v2\x17.tazsh.v1.SessionClosedH\x00R\rsessionClosed\x124\n" +

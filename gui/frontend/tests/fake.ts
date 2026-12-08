@@ -17,7 +17,9 @@ export type Seen = { method: string; request: unknown };
 
 export async function fake(page: Page, opts: {
   fail?: Record<string, MessageInitShape<typeof ErrorSchema>>;
-  ask?: MessageInitShape<typeof PromptAskSchema>; // session.open asks this first and waits for the answer
+  // session.open sends the notice, then asks these in turn, each waiting for its answer, as app/ does
+  ask?: MessageInitShape<typeof PromptAskSchema> | MessageInitShape<typeof PromptAskSchema>[];
+  notice?: string;
   catalog?: GetCatalogResponse;
 } = {}) {
   const catalog = opts.catalog ?? fixture;
@@ -71,13 +73,17 @@ export async function fake(page: Page, opts: {
         const config = catalog.resolutions.find((r) => r.hostId === ref)?.config;
         return ok(toBase64(toBinary(ResolveHostResponseSchema, create(ResolveHostResponseSchema, { config }))));
       }
-      case "session.open":
-        if (opts.ask) {
+      case "session.open": {
+        const { openRef } = seen.at(-1)!.request as { openRef: string };
+        const sessionId = `s${next}`;
+        if (opts.notice) await emit({ event: { case: "notice", value: { sessionId, openRef, message: opts.notice } } });
+        for (const [i, ask] of [opts.ask ?? []].flat().entries()) {
           const wait = new Promise<void>((done) => (answered = done));
-          await emit({ event: { case: "promptAsk", value: { promptId: "p1", sessionId: `s${next}`, ...opts.ask } } });
+          await emit({ event: { case: "promptAsk", value: { promptId: `p${i + 1}`, sessionId, openRef, ...ask } } });
           await wait;
         }
         return ok(toBase64(toBinary(SessionOpenResponseSchema, create(SessionOpenResponseSchema, { sessionId: `s${next++}` }))));
+      }
       default:
         return ok(""); // an empty response message
     }

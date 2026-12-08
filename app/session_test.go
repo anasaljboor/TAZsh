@@ -593,3 +593,32 @@ func TestPausedOutputStillCloses(t *testing.T) {
 		t.Error("SessionDone of an ended session is not closed")
 	}
 }
+
+// open_ref comes back on the open's PromptAsk and Notice events, which arrive before the response:
+// the front end uses it to tell which open asks (spec 008, audit run-5). A ref over 64 bytes is refused.
+func TestOpenRefEchoed(t *testing.T) {
+	st := serve(t, sshxtest.Options{Keys: []ssh.PublicKey{sshxtest.NewSigner(t).PublicKey()}, Keyboard: "123456", Instruction: "Read this"}, true)
+	var refs []string
+	st.a.Subscribe(func(e *pb.Event) {
+		if n := e.GetNotice(); n != nil {
+			refs = append(refs, "notice:"+n.GetOpenRef())
+		}
+		if q := e.GetPromptAsk(); q != nil {
+			refs = append(refs, "ask:"+q.GetOpenRef())
+			if err := st.a.Respond(q.GetPromptId(), &pb.PromptAnswer{Answer: []byte("123456")}); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	if _, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", Command: "true", Interactive: true, OpenRef: "o1"}); err != nil {
+		t.Fatal(err)
+	}
+	st.until(t, isClosed)
+	if want := []string{"notice:o1", "ask:o1"}; !slices.Equal(refs, want) {
+		t.Errorf("refs %q, want %q", refs, want)
+	}
+	_, err := st.open(t, &pb.SessionOpenRequest{HostRef: "db-1", OpenRef: strings.Repeat("x", 65)})
+	if code(t, err) != pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT {
+		t.Errorf("long ref: %v", err)
+	}
+}
