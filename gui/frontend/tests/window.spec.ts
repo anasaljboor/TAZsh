@@ -25,8 +25,8 @@ test("connect a host: the tab names it with its env, output shows, keys go to th
 
   await expect.poll(() => app.calls("session.open")).toHaveLength(1);
   expect(app.calls("session.open")[0]).toMatchObject({ hostRef: "h2", pty: true, interactive: true });
-  const tab = page.getByLabel("Session", { exact: true });
-  await expect(tab).toContainText("acme / prod / db-1");
+  const tab = page.getByRole("tab", { selected: true });
+  await expect(tab).toContainText("db-1");
   await expect(tab).toContainText("PROD");
   await expect(page.getByRole("contentinfo")).toContainText("Connected to acme / prod / db-1");
 
@@ -90,27 +90,86 @@ test("a host-key mismatch shows the panel with no way to continue", async ({ pag
   await expect(panel).toBeHidden();
 });
 
-test("connecting another host asks first; Cancel is the default and Escape keeps the session", async ({ page }) => {
+// Spec 009 Part 1: every connect is a new tab, and the keys of the table in the spec, on this platform.
+test("tabs: each connect a new tab, keys switch, move and close them, the Hosts tab stays", async ({ page }) => {
   const app = await fake(page);
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Mac"));
+  const k = mac
+    ? { new: "Meta+t", close: "Meta+w", next: "Meta+Shift+BracketRight", prev: "Meta+Shift+BracketLeft", tab: (n: number) => `Meta+Digit${n}`,
+        left: "Meta+Shift+ArrowLeft", right: "Meta+Shift+ArrowRight" }
+    : { new: "Control+Shift+T", close: "Control+Shift+W", next: "Control+Tab", prev: "Control+Shift+Tab", tab: (n: number) => `Alt+Digit${n}`,
+        left: "Control+Shift+PageUp", right: "Control+Shift+PageDown" };
+  const tabs = page.getByRole("tab");
+  const selected = page.getByRole("tab", { selected: true });
+
   await connectDb1(page);
-  await expect(page.getByRole("contentinfo")).toContainText("Connected");
-
-  await page.keyboard.press("F6");
-  await page.keyboard.press("ArrowDown"); // acme / staging
-  await page.keyboard.press("ArrowRight");
-  await page.keyboard.press("ArrowDown"); // web-1
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to acme / prod / db-1");
+  await page.keyboard.press(k.new);
+  await expect(page.getByRole("searchbox")).toBeFocused();
+  await page.keyboard.type("pi");
   await page.keyboard.press("Enter");
-  const ask = page.getByRole("alertdialog");
-  await expect(ask).toContainText("Close acme / prod / db-1 and connect to acme / staging / web-1?");
-  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
-  await page.keyboard.press("Escape");
-  await expect(ask).toBeHidden();
-  expect(app.calls("session.close")).toHaveLength(0);
-
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to homelab / pi");
+  await page.keyboard.press(k.new);
+  await page.keyboard.type("pi");
   await page.keyboard.press("Enter");
-  await ask.getByRole("button", { name: "Close and connect" }).click();
-  await expect.poll(() => app.calls("session.open")).toHaveLength(2);
-  expect(app.calls("session.close")).toEqual([expect.objectContaining({ sessionId: "s1" })]);
+  await expect(tabs).toHaveText([/^Hosts/, /^db-1/, /^pi/, /^pi \(2\)/]);
+  await expect(selected).toHaveText(/^pi \(2\)/);
+  expect(app.calls("session.close")).toHaveLength(0); // the other sessions stay open
+
+  await page.keyboard.press(k.tab(1));
+  await expect(selected).toHaveText(/^db-1/);
+  await expect(page.getByRole("contentinfo").getByRole("status")).toHaveText("Connected to acme / prod / db-1");
+  await page.keyboard.press(k.prev);
+  await expect(selected).toHaveText("Hosts");
+  await page.keyboard.press(k.prev);
+  await expect(selected).toHaveText(/^pi \(2\)/);
+  await page.keyboard.press(k.next);
+  await expect(selected).toHaveText("Hosts");
+  await page.keyboard.press(k.tab(2));
+  await expect(selected).toHaveText(/^pi/);
+
+  await page.keyboard.press(k.left);
+  await expect(tabs).toHaveText([/^Hosts/, /^pi/, /^db-1/, /^pi \(2\)/]);
+  await page.keyboard.press(k.left); // already first: stays, Hosts is never moved
+  await page.keyboard.press(k.right);
+  await page.keyboard.press(k.right);
+  await expect(tabs).toHaveText([/^Hosts/, /^db-1/, /^pi \(2\)/, /^pi/]);
+
+  await page.keyboard.press(k.close); // pi (session s2): closed with its tab, no question (decision 4)
+  await expect(tabs).toHaveText([/^Hosts/, /^db-1/, /^pi \(2\)/]);
+  await expect(selected).toHaveText(/^pi \(2\)/);
+  expect(app.calls("session.close")).toEqual([expect.objectContaining({ sessionId: "s2" })]);
+
+  await page.keyboard.press(k.tab(0));
+  await expect(selected).toHaveText("Hosts");
+  await expect(page.getByRole("tree")).toBeFocused();
+  await page.keyboard.press(k.close); // the Hosts tab cannot be closed
+  await expect(tabs).toHaveCount(3);
+});
+
+test("a hidden tab keeps receiving output; dragging a tab reorders it", async ({ page }) => {
+  const app = await fake(page);
+  await page.goto("/");
+  await expect(page.getByRole("treeitem").first()).toBeVisible();
+  for (const k of ["ArrowDown", "ArrowRight", "ArrowDown", "Enter"]) await page.keyboard.press(k); // homelab / pi
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to homelab / pi");
+  await page.getByRole("tree").focus();
+  await page.keyboard.press("Enter"); // pi again
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to homelab / pi");
+
+  await app.emit({ event: { case: "sessionData", value: { sessionId: "s1", data: new TextEncoder().encode("first$ ") } } });
+  await expect.poll(() => app.acks).toEqual([7]); // written to the hidden terminal, and acknowledged
+  await page.getByRole("tab", { name: /^pi\b(?! \()/ }).click();
+  await expect(page.locator(".pane:visible .xterm-rows")).toContainText("first$");
+
+  const tabs = page.getByRole("tab");
+  const first = await tabs.nth(1).boundingBox();
+  const second = await tabs.nth(2).boundingBox();
+  await page.mouse.move(first!.x + 10, first!.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(second!.x + second!.width - 5, second!.y + 10, { steps: 5 });
+  await page.mouse.up();
+  await expect(tabs).toHaveText([/^Hosts/, /^pi \(2\)/, /^pi(?! \()/]);
 });
 
 test("a failed connect shows the app's error and offers to try again", async ({ page }) => {

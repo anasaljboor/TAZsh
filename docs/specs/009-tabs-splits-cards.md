@@ -1,7 +1,7 @@
 ---
 id: 009
 title: Tabs, splits, group overview with host cards, details drawer, safe input across many sessions
-status: draft
+status: ready
 depends_on: [008]
 # Approved by the owner by merging the PR that sets status: ready. Versions are pinned exactly when added.
 approved_dependencies: [] # none: everything here is built with what 008 approved

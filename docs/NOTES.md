@@ -383,3 +383,18 @@ hundreds of hosts. Four bugs found, all fixed with a test that failed first:
   - Not checked: the native dialog itself on screen. This session cannot inspect or capture windows, so it is a
     manual check on macOS (`env -u TAZSH_HOME HOME=/nonexistent ./bin/tazsh-gui`), and on Windows with
     USERPROFILE unset.
+
+### 2026-12-09 — spec 009 Part 1 (tabs) on `feat/009-tabs`
+
+- Spec 009 set to `status: ready` in this PR, built to its five decisions as written. Merging it approves them.
+- `gui/frontend/src/layout.ts`: the tabs and their panes as plain JSON, changed only by `reduce`. The split tree
+  type is there, but no action splits yet (Part 2). `keys.ts`: the key table for both platforms.
+- Every connect opens a new tab. The 008 "close the open session and connect?" bar is gone. Each pane has its own
+  xterm, status and opens; hidden tabs keep writing and acknowledging output.
+- Open in this part, on purpose:
+  - Decision 4's question when closing the window with 2 or more sessions. It needs a Go hook on WindowClosing and
+    ⌘Q (ShouldQuit) and a way for the frontend to answer. It comes with Part 2, together with the tab-with-2-panes
+    question. Until then, closing the window closes every session without asking, as in 008.
+  - The macOS **Shell** menu. It comes once all of its items exist; until then the keys work without it.
+  - Audit run-5 note 9: tab badges now come from the current catalog, not the one at startup. Nothing in the GUI
+    reloads the catalog yet; editing (010) brings the reload.

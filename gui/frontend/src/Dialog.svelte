@@ -3,12 +3,15 @@
   import { ErrorCode, type Error as AppError } from "./gen/tazsh/v1/error_pb";
   import type { PromptAnswerSchema, PromptAsk } from "./gen/tazsh/v1/session_pb";
 
-  /** One question for the user; the App shows them one at a time, in order. */
-  export type Ask =
-    | { kind: "prod"; path: string; route: string[]; done: (ok: boolean) => void }
-    | { kind: "prompt"; path: string; ask: PromptAsk; notice?: string;
-        done: (a: MessageInitShape<typeof PromptAnswerSchema>) => Promise<void> }
-    | { kind: "error"; path: string; error: AppError; done: (retry: boolean) => void };
+  /**
+   * One question for the user; the App shows them one at a time, in order. path: the host's; pane and tab:
+   * the pane it is about and its tab's label, when it has one (spec 009: its tab is brought forward first).
+   */
+  export type Ask = { path: string; pane?: string; tab?: string } & (
+    | { kind: "prod"; route: string[]; done: (ok: boolean) => void }
+    | { kind: "prompt"; ask: PromptAsk; notice?: string; done: (a: MessageInitShape<typeof PromptAnswerSchema>) => Promise<void> }
+    | { kind: "error"; error: AppError; done: (retry: boolean) => void }
+  );
 
   /**
    * The connect errors that get their own dialog, which shows the full text; the tab and status line show
@@ -31,6 +34,7 @@
   import Modal from "./Modal.svelte";
 
   let { q }: { q: Ask } = $props();
+  const where = $derived(q.tab ? `${q.path} (tab ${q.tab})` : q.path);
 
   let secret = $state("");
   let field = $state<HTMLInputElement>();
@@ -82,7 +86,7 @@
   {@const done = q.done}
   {@const hk = q.ask.hostKey}
   <Modal title={titles[PromptKind.HOST_KEY]} oncancel={() => done({ cancel: true })}>
-    <p class="muted">{q.path}: the host is not known yet. Check the fingerprint with the server's owner before you trust it.</p>
+    <p class="muted">{where}: the host is not known yet. Check the fingerprint with the server's owner before you trust it.</p>
     <dl>
       <dt>Host</dt><dd>{hk?.host}</dd>
       <dt>Key type</dt><dd>{hk?.type}</dd>
@@ -96,7 +100,7 @@
 {:else if q.kind === "prompt"}
   {@const done = q.done}
   <Modal title={titles[q.ask.kind] ?? "The server asks"} oncancel={() => done({ cancel: true })}>
-    <p class="muted">{q.path}</p>
+    <p class="muted">{where}</p>
     {#if q.notice}<pre class="notice">{q.notice}</pre>{/if}
     <form onsubmit={submit}>
       <label>
@@ -123,7 +127,7 @@
   {@const done = q.done}
   {@const e = q.error}
   <Modal title={errorTitles[e.code] ?? "Cannot connect"} alert oncancel={() => done(false)}>
-    <p class="muted">{q.path}</p>
+    <p class="muted">{where}</p>
     {#if e.code === ErrorCode.HOST_KEY_MISMATCH && e.hostKeyMismatch}
       {@const m = e.hostKeyMismatch}
       <p class="danger">The server {m.host} offered a key that is not the one on record. Someone may be intercepting the connection.</p>
