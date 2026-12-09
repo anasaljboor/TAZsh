@@ -75,7 +75,7 @@ test("hostile text in every surface stays text: sidebar, search, tab, dialogs, n
   await expect(key).toContainText(html);
   await inert(page);
   await key.getByRole("button", { name: "Trust this key" }).click();
-  await expect(page.getByLabel("Session", { exact: true })).toContainText(html);
+  await expect(page.getByRole("tab", { selected: true })).toContainText(html);
 
   const ki = page.getByRole("dialog", { name: "The server asks" });
   await expect(ki.locator("pre")).toContainText(html);

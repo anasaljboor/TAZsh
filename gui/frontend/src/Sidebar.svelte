@@ -23,6 +23,11 @@
   export function focus() {
     tree?.focus();
   }
+  /** Focuses the search, its text selected: the new-tab key (spec 009). */
+  export function find() {
+    search.focus();
+    search.select();
+  }
 
   const id = (r: Row) => (r.kind === "group" ? "g-" + r.group.id : "h-" + r.host.id);
 

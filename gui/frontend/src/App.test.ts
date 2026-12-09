@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-// Which open a question belongs to (audit run-5): a replaced open still connecting must not ask the
-// user under the new host's name; the current open's own questions, which come before session.open
-// returns, must still be asked.
+// Many sessions at once (spec 009 Part 1): each open asks its own questions under its own host and tab,
+// a question from a background tab brings that tab forward first, and a closed pane's open asks nothing.
 import { create, type DescMessage, type MessageInitShape } from "@bufbuild/protobuf";
 import { flushSync, mount, tick, unmount } from "svelte";
 import { afterEach, beforeAll, expect, test, vi } from "vitest";
@@ -9,11 +8,12 @@ import App from "./App.svelte";
 import type { Bridge } from "./bridge";
 import { fixture } from "./fixture";
 import { ResolveHostResponseSchema } from "./gen/tazsh/v1/catalog_pb";
-import { PromptKind, type Event, type SessionOpenRequest } from "./gen/tazsh/v1/session_pb";
+import { CloseReason, PromptKind, type Event, type SessionOpenRequest } from "./gen/tazsh/v1/session_pb";
 
 beforeAll(() => {
   // What xterm.js needs that jsdom lacks.
   window.matchMedia ??= ((q: string) => ({ matches: false, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })) as never;
+  Element.prototype.setPointerCapture ??= () => {};
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as never;
 });
 
@@ -62,75 +62,109 @@ function render() {
   const el = (sel: string) => document.querySelector<HTMLElement>(sel)!;
   const button = (text: string) => [...document.querySelectorAll("button")].find((b) => b.textContent === text)!;
   const dialog = () => document.querySelector<HTMLElement>("[aria-modal=true]");
+  const tabs = () => [...document.querySelectorAll<HTMLElement>("[role=tab]")];
+  const selected = () => tabs().find((t) => t.getAttribute("aria-selected") === "true")?.textContent?.trim();
+  const connect = async (...ids: string[]) => {
+    for (const id of ids) {
+      if (id.startsWith("g")) el(`#${id}`).click();
+      else el(`#${id}`).dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await settle();
+    }
+  };
   const emit = async (event: Event["event"]) => {
     await handler({ event } as Event);
     await settle();
   };
-  return { opens, closed, respond, el, button, dialog, emit, settle };
+  return { opens, closed, respond, el, button, dialog, emit, settle, tabs, selected, connect };
 }
 
-test("a replaced open's questions are cancelled unseen; the current open's own are asked, under its host", async () => {
-  const { opens, closed, respond, el, button, dialog, emit, settle } = render();
-  await settle();
-  el("#g-g4").click(); // homelab
-  flushSync();
-  el("#h-h4").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); // A: homelab / pi, never connects
-  await settle();
-  expect(opens).toHaveLength(1);
+const password = (promptId: string, open: Open, message = "Password: ") => ({
+  case: "promptAsk", value: { promptId, sessionId: "", openRef: open.req.openRef, kind: PromptKind.PASSWORD, message, secret: true },
+}) as Event["event"];
 
-  el("#g-g1").click(); // acme
-  flushSync();
-  el("#g-g2").click(); // acme / prod
-  flushSync();
-  el("#h-h2").dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); // B: acme / prod / db-1
+test("two tabs connecting at once: each asks its own question, under its own host and tab", async () => {
+  const { opens, respond, button, dialog, emit, settle, tabs, connect } = render();
   await settle();
-  button("Close and connect").click();
-  await settle();
-  // A asks while "Connect to PROD?" is up: A is still the tab, so its question waits in line, named by A.
-  const a = opens[0];
-  await emit({ case: "promptAsk", value: {
-    promptId: "pA1", sessionId: "s1", openRef: a.req.openRef, kind: PromptKind.PASSWORD, message: "Password for root@10.0.0.6: ", secret: true,
-  } as never });
-  button("Connect to PROD").click();
-  await settle();
-  expect(respond).toHaveBeenCalledExactlyOnceWith("pA1", { cancel: true }); // B replaced A: refused, never shown
-  respond.mockClear();
-  expect(opens).toHaveLength(2);
-  const b = opens[1];
-  expect(a.req.openRef).not.toBe("");
-  expect(b.req.openRef).not.toBe(a.req.openRef);
+  await connect("g-g4", "h-h4", "g-g1", "g-g3", "h-h3"); // homelab / pi, then acme / staging / web-1
+  expect(opens.map((o) => o.req.hostRef)).toEqual(["h4", "h3"]);
+  expect(new Set(opens.map((o) => o.req.openRef)).size).toBe(2);
+  expect(tabs().map((t) => t.textContent?.replace(/\s+/g, " ").trim())).toEqual(["Hosts", "pi dev connecting…", "web-1 staging connecting…"]);
 
-  // A's server asks for a password, and sends a banner: neither reaches the user.
-  await emit({ case: "notice", value: { sessionId: "s1", openRef: a.req.openRef, message: "(root@10.0.0.5) Welcome" } as never });
-  await emit({ case: "promptAsk", value: {
-    promptId: "pA", sessionId: "s1", openRef: a.req.openRef, kind: PromptKind.PASSWORD, message: "Password for root@10.0.0.5: ", secret: true,
-  } as never });
+  await emit(password("p1", opens[0]));
+  expect(dialog()?.textContent).toContain("homelab / pi");
+  expect(dialog()?.textContent).toContain("tab pi");
+  (dialog()!.querySelector("input") as HTMLInputElement).value = "x";
+  button("Cancel").click();
+  await settle();
+  await emit(password("p2", opens[1]));
+  expect(dialog()?.textContent).toContain("acme / staging / web-1");
+  expect(respond).toHaveBeenCalledExactlyOnceWith("p1", { cancel: true }); // the user's own Cancel: nothing refused unseen
+});
+
+test("a question from a background tab brings its tab forward before the dialog shows; questions wait in line", async () => {
+  const { opens, button, dialog, emit, settle, selected, connect } = render();
+  await settle();
+  await connect("g-g4", "h-h4", "g-g1", "g-g3", "h-h3");
+  expect(selected()).toContain("web-1");
+  await emit(password("p1", opens[0]));
+  expect(selected()).toContain("pi");
+  expect(dialog()?.textContent).toContain("homelab / pi");
+
+  await emit(password("p2", opens[1])); // waits behind pi's: pi stays in front
+  expect(selected()).toContain("pi");
+  button("Cancel").click();
+  await settle();
+  expect(selected()).toContain("web-1");
+  expect(dialog()?.textContent).toContain("acme / staging / web-1");
+});
+
+test("a tab shows ? while its question waits", async () => {
+  const { opens, emit, settle, tabs, connect } = render();
+  await settle();
+  await connect("g-g4", "h-h4", "g-g1", "g-g3", "h-h3");
+  await emit(password("p1", opens[0]));
+  await emit(password("p2", opens[1]));
+  expect(tabs()[2].textContent).toContain("?");
+});
+
+test("closing a pane while it connects: its questions are refused unseen, its notices dropped, its session closed", async () => {
+  const { opens, closed, respond, dialog, emit, settle, tabs, connect } = render();
+  await settle();
+  await connect("g-g4", "h-h4");
+  document.querySelector<HTMLElement>("[aria-label='Close pi']")!.click();
+  await settle();
+  expect(tabs()).toHaveLength(1); // Hosts
+  await emit({ case: "notice", value: { sessionId: "", openRef: opens[0].req.openRef, message: "(root@pi) Welcome" } as never });
+  await emit(password("p1", opens[0]));
   expect(dialog()).toBeNull();
-  expect(respond).toHaveBeenCalledExactlyOnceWith("pA", { cancel: true });
+  expect(respond).toHaveBeenCalledExactlyOnceWith("p1", { cancel: true });
   expect(document.body.textContent).not.toContain("Welcome");
-
-  // B's own password question, before its session.open returns: asked, and named by B's host.
-  await emit({ case: "promptAsk", value: {
-    promptId: "pB", sessionId: "s2", openRef: b.req.openRef, kind: PromptKind.PASSWORD, message: "Password for deploy@10.0.0.5: ", secret: true,
-  } as never });
-  expect(dialog()?.textContent).toContain("acme / prod / db-1");
-
-  // A connects after all: closed at once.
-  a.resolve("s1");
+  opens[0].resolve("s1");
   await settle();
   expect(closed).toEqual(["s1"]);
 });
 
-test("a question names the host of the open that asks, not the tab on screen", async () => {
-  const { opens, el, dialog, emit, settle } = render();
+test("the same host twice: two tabs, two sessions, labelled pi and pi (2); output goes to its own pane", async () => {
+  const { opens, emit, settle, tabs, connect } = render();
   await settle();
-  el("#g-g4").click();
-  flushSync();
-  el("#h-h4").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  await connect("g-g4", "h-h4", "h-h4");
+  expect(tabs().slice(1).map((t) => t.querySelector(".label")?.textContent)).toEqual(["pi", "pi (2)"]);
+  opens[0].resolve("s1");
+  opens[1].resolve("s2");
   await settle();
-  await emit({ case: "promptAsk", value: {
-    promptId: "p1", sessionId: "s1", openRef: opens[0].req.openRef, kind: PromptKind.HOST_KEY,
-    hostKey: { host: "pi.example.test:22", type: "ssh-ed25519", fingerprint: "SHA256:x" },
-  } as never });
-  expect(dialog()?.textContent).toContain("homelab / pi");
+  expect(tabs().slice(1).map((t) => t.textContent)).not.toContain("connecting…");
+  await emit({ case: "sessionClosed", value: { sessionId: "s1", reason: CloseReason.EXITED, exitCode: 0 } as never });
+  expect(tabs()[1].textContent).toContain("ended");
+  expect(tabs()[2].textContent).not.toContain("ended");
+});
+
+test(`the 33rd session is refused with a clear message; nothing is opened`, async () => {
+  const { opens, el, settle, connect } = render();
+  await settle();
+  await connect("g-g4");
+  for (let i = 0; i < 32; i++) await connect("h-h4");
+  expect(opens).toHaveLength(32);
+  await connect("h-h4");
+  expect(opens).toHaveLength(32);
+  expect(el("footer").textContent).toContain("32 sessions are open");
 });
