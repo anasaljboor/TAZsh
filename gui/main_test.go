@@ -16,11 +16,11 @@ import (
 	"github.com/anasaljboor/tazsh/gui/bind"
 )
 
-// echoApp answers every call with method name + request, and fails "fail" with HOST_KEY_UNKNOWN.
+// echoApp answers every call with method name + request, and fails session.open with HOST_KEY_UNKNOWN.
 type echoApp struct{}
 
 func (echoApp) Call(_ context.Context, method string, req []byte) ([]byte, error) {
-	if method == "fail" {
+	if method == "session.open" {
 		b, _ := proto.Marshal(&pb.Error{Code: pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN})
 		return b, errors.New("unknown host key")
 	}
@@ -64,7 +64,7 @@ func TestFrontendTransportMatchesBindings(t *testing.T) {
 	if err != nil || string(got.([]byte)) != "catalog.get\x01\x02" {
 		t.Errorf("Call = %q, %v", got, err)
 	}
-	_, err = call("Call", `"fail"`, `""`)
+	_, err = call("Call", `"session.open"`, `""`)
 	wire, _ := json.Marshal(err) // what reaches the frontend
 	var rejected struct {
 		Cause struct{ Error []byte } `json:"cause"`

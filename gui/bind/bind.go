@@ -70,8 +70,18 @@ func failure(e *pb.Error) *Failure {
 	return &Failure{Encoded: b, message: e.GetMessage()}
 }
 
+// methods are the app/ methods the window uses; Call refuses the rest, so a script in the WebView,
+// if one ever ran, could not edit the catalog or import (docs/NOTES.md, audit run-5).
+var methods = map[string]bool{
+	"catalog.get": true, "host.resolve": true,
+	"session.open": true, "session.input": true, "session.resize": true, "session.close": true,
+}
+
 // Call runs an app/ method (app.Call): request and response are encoded protobuf messages.
 func (b *Bridge) Call(ctx context.Context, method string, request []byte) ([]byte, error) {
+	if !methods[method] {
+		return nil, failure(&pb.Error{Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: fmt.Sprintf("method %q: not available in the desktop app", method), Field: "method"})
+	}
 	resp, err := b.app.Call(ctx, method, request)
 	if err != nil {
 		if len(resp) == 0 {
@@ -107,7 +117,7 @@ func (b *Bridge) opened(resp []byte) {
 func (b *Bridge) Respond(promptID string, answer []byte) error {
 	defer clear(answer)
 	a := &pb.PromptAnswer{}
-	if err := proto.Unmarshal(answer, a); err != nil {
+	if err := decodeAnswer(answer, a); err != nil {
 		return failure(&pb.Error{Code: pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: fmt.Sprintf("decode answer: %v", err), Field: "answer"})
 	}
 	if err := b.app.Respond(promptID, a); err != nil {
@@ -117,6 +127,15 @@ func (b *Bridge) Respond(promptID string, answer []byte) error {
 		return failure(&pb.Error{Code: pb.ErrorCode_ERROR_CODE_INTERNAL, Message: err.Error()})
 	}
 	return nil
+}
+
+// decodeAnswer decodes into a; on an error it wipes what was decoded (it may be part of a password).
+func decodeAnswer(b []byte, a *pb.PromptAnswer) error {
+	err := proto.Unmarshal(b, a)
+	if err != nil {
+		clear(a.GetAnswer())
+	}
+	return err //nolint:wrapcheck // Respond wraps it in the pb.Error
 }
 
 // Ack says the frontend has written n bytes of the session's output (data, not the encoded event):

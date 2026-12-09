@@ -56,6 +56,8 @@
     [ErrorCode.AUTH_FAILED]: "Authentication failed",
   };
   const noCopy = (e: ClipboardEvent) => e.preventDefault();
+  // An Enter held from the terminal when the question appears repeats: it must not send an empty answer.
+  const heldEnter = (e: KeyboardEvent) => e.key === "Enter" && e.repeat && e.preventDefault();
 </script>
 
 {#if q.kind === "prod"}
@@ -100,6 +102,7 @@
           spellcheck="false"
           oncopy={noCopy}
           oncut={noCopy}
+          onkeydown={heldEnter}
         />
       </label>
       <div class="buttons">

@@ -55,10 +55,14 @@ export function createBridge(t: Transport): Bridge {
     onEvent(handler) {
       return t.onEvent(async (raw) => {
         const event = fromBinary(EventSchema, fromBase64(raw));
-        await handler(event);
-        if (event.event.case === "sessionData") {
-          const d = event.event.value;
-          await t.ack(d.sessionId, d.data.length);
+        try {
+          await handler(event);
+        } finally {
+          // Acknowledged even if the handler failed: unacknowledged output would stall the session for good.
+          if (event.event.case === "sessionData") {
+            const d = event.event.value;
+            await t.ack(d.sessionId, d.data.length);
+          }
         }
       });
     },

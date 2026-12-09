@@ -22,6 +22,7 @@ import (
 const (
 	batchDelay = 5 * time.Millisecond
 	batchSize  = 32 << 10
+	maxOpenRef = 64 // SessionOpenRequest.open_ref: a front end's id, not text
 )
 
 // Prompter asks the user in-process, instead of PromptAsk events (the CLI asks on its terminal).
@@ -39,7 +40,7 @@ var errPromptCancelled = errors.New("cancelled")
 type session struct {
 	cancel  context.CancelFunc
 	done    <-chan struct{} // closed once the session is closing or ending
-	closing bool // session.close or App.Close: the end is CLOSE_REASON_CLOSED; guarded by App.mu
+	closing bool            // session.close or App.Close: the end is CLOSE_REASON_CLOSED; guarded by App.mu
 	stdin   *io.PipeWriter
 	resize  chan sshx.Size
 }
@@ -118,6 +119,9 @@ func (a *App) Respond(promptID string, answer *pb.PromptAnswer) error {
 // It returns once connected; questions on the way are PromptAsk events, or go to Options.Prompter.
 // Output and the end arrive as SessionData and SessionClosed events.
 func (a *App) OpenSession(ctx context.Context, req *pb.SessionOpenRequest) (*pb.SessionOpenResponse, error) {
+	if len(req.GetOpenRef()) > maxOpenRef {
+		return nil, invalid("open_ref", "open_ref: longer than %d bytes", maxOpenRef)
+	}
 	s, err := a.load(ctx, false)
 	if err != nil {
 		return nil, err
@@ -156,7 +160,7 @@ func (a *App) OpenSession(ctx context.Context, req *pb.SessionOpenRequest) (*pb.
 		return ss.closing
 	}
 
-	var fp Prompter = &eventPrompter{a: a, ctx: sctx, sid: id, interactive: req.GetInteractive()}
+	var fp Prompter = &eventPrompter{a: a, ctx: sctx, sid: id, ref: req.GetOpenRef(), interactive: req.GetInteractive()}
 	if a.opt.Prompter != nil {
 		fp = a.opt.Prompter
 	}
@@ -369,6 +373,7 @@ type eventPrompter struct {
 	a           *App
 	ctx         context.Context // the session's: closing it stops the wait
 	sid         string
+	ref         string // SessionOpenRequest.open_ref, echoed on every event
 	interactive bool
 }
 
@@ -381,14 +386,14 @@ type pending struct {
 func (p *eventPrompter) Interactive() bool { return p.interactive }
 
 func (p *eventPrompter) Notice(msg string) {
-	p.a.emit(&pb.Event{Event: &pb.Event_Notice{Notice: &pb.Notice{SessionId: p.sid, Message: msg}}})
+	p.a.emit(&pb.Event{Event: &pb.Event_Notice{Notice: &pb.Notice{SessionId: p.sid, Message: msg, OpenRef: p.ref}}})
 }
 
 func (p *eventPrompter) Prompt(q *pb.PromptAsk) (*pb.PromptAnswer, error) {
 	if !p.interactive {
 		return nil, sshx.ErrNotInteractive
 	}
-	q.PromptId = newPromptID()
+	q.PromptId, q.OpenRef = newPromptID(), p.ref
 	ch := make(chan *pb.PromptAnswer, 1)
 	p.a.mu.Lock()
 	p.a.prompts[q.PromptId] = pending{q.GetKind(), ch}

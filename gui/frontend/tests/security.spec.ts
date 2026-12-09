@@ -47,7 +47,11 @@ async function inert(page: Page) {
 test("hostile text in every surface stays text: sidebar, search, tab, dialogs, notice, status, session end", async ({ page }) => {
   const app = await fake(page, {
     catalog: hostile,
-    ask: { kind: PromptKind.HOST_KEY, message: all, hostKey: { host: all, type: html, fingerprint: all } },
+    notice: all,
+    ask: [
+      { kind: PromptKind.HOST_KEY, message: all, hostKey: { host: all, type: html, fingerprint: all } },
+      { kind: PromptKind.KEYBOARD_INTERACTIVE, message: all },
+    ],
   });
   await load(page);
   await page.keyboard.press("ArrowRight"); // open the group: both hosts
@@ -73,8 +77,6 @@ test("hostile text in every surface stays text: sidebar, search, tab, dialogs, n
   await key.getByRole("button", { name: "Trust this key" }).click();
   await expect(page.getByLabel("Session", { exact: true })).toContainText(html);
 
-  await app.emit({ event: { case: "notice", value: { sessionId: "s1", message: all } } });
-  await app.emit({ event: { case: "promptAsk", value: { promptId: "p2", sessionId: "s1", kind: PromptKind.KEYBOARD_INTERACTIVE, message: all } } });
   const ki = page.getByRole("dialog", { name: "The server asks" });
   await expect(ki.locator("pre")).toContainText(html);
   await expect(page.getByRole("contentinfo")).toContainText(html);

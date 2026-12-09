@@ -14,6 +14,7 @@
     SessionInputResponseSchema, SessionOpenRequestSchema, SessionOpenResponseSchema, SessionResizeRequestSchema,
     PromptKind, SessionResizeResponseSchema, type SessionClosed,
   } from "./gen/tazsh/v1/session_pb";
+  import { SvelteMap } from "svelte/reactivity";
   import Sidebar from "./Sidebar.svelte";
   import Terminal from "./Terminal.svelte";
 
@@ -27,7 +28,12 @@
   let replacing = $state<Host>(); // asked: close the open session to connect this host?
   let help = $state(false);
   let dialogs = $state.raw<Ask[]>([]); // the first is shown; the rest wait their turn
-  let notice = ""; // the server's latest text while connecting: shown above its keyboard-interactive questions
+  // The open() calls whose session.open has not returned, by the open_ref each sent: their questions and
+  // notices come before the session id does (audit run-5). Only the newest is current; the others were
+  // replaced while connecting, and are closed once their session.open returns.
+  type Opening = { host: Host; notice: string; current: boolean }; // notice: shown above its keyboard-interactive questions
+  const openings = new SvelteMap<string, Opening>();
+  let refs = 0;
   let sidebar: Sidebar;
   let term: Terminal;
   let reconnectBtn = $state<HTMLButtonElement>();
@@ -96,14 +102,17 @@
     const res = resolution(host);
     if (res?.error) return fail(new CallFailed(res.error));
     if (!confirmed && !(await confirmProd(host))) return;
-    notice = "";
+    for (const o of openings.values()) o.current = false;
+    for (const d of dialogs) if (d.kind === "prompt" && !openings.get(d.ask.openRef)?.current) void d.done({ cancel: true });
+    const ref = `o${++refs}`;
+    openings.set(ref, { host, notice: "", current: true });
     tab = { host, state: "connecting" };
     const t = tab; // the $state proxy: compared below to see whether another connect replaced it
     term.reset();
     status = { text: `Connecting to ${host.path}…`, error: false };
     const call = bridge.call("session.open", [SessionOpenRequestSchema, {
       hostRef: host.id, pty: true, size: term.size(),
-      interactive: true,
+      interactive: true, openRef: ref,
     }], SessionOpenResponseSchema);
     opening = call.catch(() => {});
     try {
@@ -122,6 +131,8 @@
         const q: Ask = { kind: "error", path: host.path, error: e.error, done: (retry) => (hide(q), retry && void open(host)) };
         show(q);
       }
+    } finally {
+      openings.delete(ref);
     }
   }
 
@@ -215,13 +226,18 @@
           ended(e.value);
         }
       } else if (e.case === "notice") {
-        notice = e.value.message;
+        const o = openings.get(e.value.openRef);
+        if (!o?.current) return; // a replaced open's server: never shown
+        o.notice = e.value.message;
         status = { text: e.value.message, error: false };
       } else if (e.case === "promptAsk") {
-        // Not held for `opening`: session.open waits for this answer. One session at a time (tabs are 009).
+        // Not held for `opening`: session.open waits for this answer.
         const ask = e.value;
+        const o = openings.get(ask.openRef);
+        // A replaced open's question is refused unseen: its answer would go to a server the user left.
+        if (!o?.current) return void bridge.respond(ask.promptId, { cancel: true }).catch(() => {}); // gone already: nothing to refuse
         const q: Ask = {
-          kind: "prompt", path: tab?.host.path ?? "", ask, notice: ask.kind === PromptKind.KEYBOARD_INTERACTIVE ? notice : undefined,
+          kind: "prompt", path: o.host.path, ask, notice: ask.kind === PromptKind.KEYBOARD_INTERACTIVE ? o.notice : undefined,
           done: (a) => (hide(q), bridge.respond(ask.promptId, a).catch(fail)),
         };
         show(q);

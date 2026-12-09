@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -127,7 +128,7 @@ func TestCallErrorKeepsCode(t *testing.T) {
 	f := newFake()
 	enc, _ := proto.Marshal(&pb.Error{Code: pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH, Message: "mismatch"})
 	f.call = func(method string, _ []byte) ([]byte, error) {
-		if method == "broken" {
+		if method == "catalog.get" {
 			return nil, errors.New("encode failed")
 		}
 		return enc, errors.New("mismatch")
@@ -138,7 +139,7 @@ func TestCallErrorKeepsCode(t *testing.T) {
 	if e := wireCause(t, err); e.GetCode() != pb.ErrorCode_ERROR_CODE_HOST_KEY_MISMATCH {
 		t.Errorf("code %v, want HOST_KEY_MISMATCH", e.GetCode())
 	}
-	_, err = b.Call(context.Background(), "broken", nil)
+	_, err = b.Call(context.Background(), "catalog.get", nil)
 	if e := wireCause(t, err); e.GetCode() != pb.ErrorCode_ERROR_CODE_INTERNAL {
 		t.Errorf("no encoded error: code %v, want INTERNAL", e.GetCode())
 	}
@@ -303,5 +304,41 @@ func TestWindowCloseEndsItsSessions(t *testing.T) {
 	f.mu.Lock()
 	if f.closes[len(f.closes)-1] != "s9" {
 		t.Errorf("late session not closed: %v", f.closes)
+	}
+}
+
+// The frontend may call only the methods the window uses: a script in the WebView, if one ever ran,
+// could not edit the catalog or import (audit run-5, hardening 1). The refused call never reaches app.
+func TestCallAllowlist(t *testing.T) {
+	f := newFake()
+	var called []string
+	f.call = func(method string, _ []byte) ([]byte, error) { called = append(called, method); return nil, nil }
+	b, closeB := New(f, newFrontend().emit)
+	defer closeB()
+	for _, m := range []string{"catalog.get", "host.resolve", "session.input", "session.resize"} {
+		if _, err := b.Call(context.Background(), m, nil); err != nil {
+			t.Errorf("%s: %v", m, err)
+		}
+	}
+	for _, m := range []string{"catalog.import", "host.add", "host.edit", "host.remove", "identity.add", "session.plan", ""} {
+		_, err := b.Call(context.Background(), m, nil)
+		if e := wireCause(t, err); e.GetCode() != pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT || e.GetField() != "method" {
+			t.Errorf("%q: %v, want INVALID_ARGUMENT on method", m, e)
+		}
+	}
+	if want := []string{"catalog.get", "host.resolve", "session.input", "session.resize"}; !slices.Equal(called, want) {
+		t.Errorf("app saw %q, want %q", called, want)
+	}
+}
+
+// An answer that fails to decode part-way may already hold a decoded password: it is wiped (hardening 2).
+func TestUndecodableAnswerWiped(t *testing.T) {
+	good, _ := proto.Marshal(&pb.PromptAnswer{Answer: []byte("hunter2")})
+	a := &pb.PromptAnswer{}
+	if decodeAnswer(append(good, 0xff), a) == nil { // a truncated tag after the answer field
+		t.Fatal("no error")
+	}
+	if !bytes.Equal(a.GetAnswer(), make([]byte, len(a.GetAnswer()))) {
+		t.Errorf("partly decoded answer kept: %q", a.GetAnswer())
 	}
 }

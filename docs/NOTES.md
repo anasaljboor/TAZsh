@@ -294,3 +294,50 @@ Choices made inside the spec:
 - Not checked: the CSP in WebKit, WebKitGTK and WebView2. Wails sends events by running script in the page
   natively, which a CSP does not govern on any of the three. The manual check will show whether events still
   arrive. Also not checked: navigation by drag-and-drop in the real engines.
+
+### 2026-12-08 — security audit run-5 (the desktop app and its bridge)
+
+Quick profile, scoped to `gui/` and the `app/` behaviour it relies on, at 3c9d5fc. Source review only: target code
+was not run. Output is outside the repo (`~/security-audit-skill/TAZsh/run-5`). Result: 0 confirmed, 1
+needs_validation, 10 hardening notes.
+- **needs_validation:** a password or keyboard-interactive question from a host replaced while still connecting
+  was shown under the new host's name, and the answer went to the old server. App labelled every PromptAsk with
+  the tab on screen and ignored which session asked. A replaced session that was still connecting kept running
+  until its own 10 s handshake timer ran out. Resolved 2026-12-08 on `feat/008-prompt-binding` (next entry).
+- Found sound: server and catalog text always rendered as text; terminal escapes have no effect outside the
+  terminal; the CSP and navigation guards; the PROD confirmation on every connect path; host-key trust bound to
+  the shown fingerprint; no session outlives the window; no dev tools in release builds.
+- Hardening notes 1, 2, 5 and 10 are fixed on `feat/008-prompt-binding`. Still open:
+  - 3: the base64 answer string and JS strings cannot be zeroed (inherent to the JSON bridge).
+  - 4: only the Makefile makes sure releases are built with `-tags production`.
+  - 6: a pasted `ESC[201~` is not stripped, and multi-line pastes to PROD are not confirmed.
+  - 7: server notices replace the status line, with nothing marking them as server text.
+  - 8: `envName` throws on an Env value it does not know.
+  - 9: the tab's env badge uses the catalog from startup.
+  - The PROD confirmation exists only in the frontend; app/ does not enforce it.
+- Needs a person: the CSP, events and `inert` in WebKit, WebKitGTK and WebView2 (the manual check before merge).
+
+### 2026-12-08 — audit run-5 fixes on `feat/008-prompt-binding`, stacked on part 6
+
+- **Which open asks.** Questions and notices come before session.open returns, so the session id cannot tie
+  them to a tab. New proto fields: `SessionOpenRequest.open_ref` (the front end's name for the open, at most 64
+  bytes), echoed on `PromptAsk.open_ref` and `Notice.open_ref`. Only fields were added; `buf breaking` passes.
+  - Why not have app/ send the session id first: it would take a new event, and a front end would still have
+    to match that event to its pending call. The ref ties events to the call directly.
+  - App keeps each open in flight by its ref. A new open makes the others stale:
+    - their questions are answered `{cancel: true}` at once and never shown, including one already waiting
+      behind "Connect to PROD?";
+    - their notices are dropped;
+    - they are closed as soon as their session.open returns, as before.
+  - Every dialog names the host of the open that asks: prompts and host keys through the ref, errors through the
+    open that failed.
+  - The current open's own questions still show while it connects: `src/App.test.ts` covers both cases.
+  - The Playwright fake now echoes the ref, and the hostile-text test sends its keyboard-interactive question
+    during the open, as app/ does.
+- **Bridge.Call allowlist:** only the six methods the window uses (catalog.get, host.resolve, session.open,
+  input, resize, close). Any other is INVALID_ARGUMENT on `method` and never reaches app/.
+- **Respond:** an answer that fails to decode part-way has the decoded part wiped (`decodeAnswer`).
+- **Ack:** output is acknowledged even if the event handler throws, so a session cannot stall for good; the
+  error still propagates.
+- **Held Enter:** a repeated Enter in a question's field is ignored, so a key held from the terminal cannot send
+  an empty answer; a fresh press still submits.
