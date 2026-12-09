@@ -194,6 +194,7 @@ Choices made inside the spec:
 Open question for part 4 (not blocking part 2): Vitest component tests for the sidebar and dialogs need a DOM.
 `jsdom` or `happy-dom` (dev only), or Vitest browser mode (`@vitest/browser-playwright`, in the installed Chrome).
 None is in `approved_dependencies`. I will ask before part 4.
+Resolved 2026-12-08 in part 4 (`feat/008-screens`): the owner chose `jsdom`; added to the spec's approved list.
 
 ### 2026-12-07 — spec 008 part 3 (the bridge) on `feat/008-bridge`
 
@@ -220,3 +221,26 @@ Choices made inside the spec:
 - `osUser()` moved from `cmd/tazsh` to `app.OSPaths{}.User()`, so the CLI and the desktop app share it.
 - Not checked: that Wails fires `WindowClosing` on all three platforms (the manual check will show it), and the bridge
   in a real window: nothing calls it until part 4's screens.
+
+### 2026-12-08 — spec 008 part 4 (screens) on `feat/008-screens`
+
+Choices made inside the spec:
+- **No prompts yet:** `session.open` goes with `interactive: false` until part 5's dialogs, so an unknown host key
+  fails with the app's "connect once from a terminal" error; a `PromptAsk` that still arrives is cancelled.
+- **Search** is a substring match of every term on path, address and tags, not the TUI's fuzzy ranking (a `shortcut:`
+  in `src/catalog.ts`). If both front ends must rank the same way, search moves into `app/`.
+- **Group env** is the group's own setting, as the TUI shows it: a coloured dot plus the env word (colour and text).
+- **Keys:** arrows, Right/Left to open and close, typing starts the search, Enter connects, F6 switches between hosts
+  and terminal, Cmd+W (macOS) or Ctrl+Shift+W (elsewhere; Ctrl+W is the shell's delete-word) closes the session,
+  `?` in the hosts lists the keys.
+- **Another host while one is open:** a bar asks "Close X and connect to Y?", Cancel focused, Escape cancels.
+- **Playwright mocks the bindings at Wails' HTTP endpoint** (`tests/fake.ts` answers `POST /wails/runtime` and sends
+  events through `_wails.dispatchWailsEvent`), so the built app runs unchanged, with no test hook in it.
+- **Goldens are macOS only** (dark and light): system fonts differ per OS. Linux and Windows goldens come once fonts
+  are bundled.
+- Fonts: Inter and JetBrains Mono are approved as files, but the only approved network is the npm registry.
+  Options: `@fontsource/inter` and `@fontsource/jetbrains-mono` from npm (a package each), or the owner commits
+  the files. System fonts until then (a `shortcut:` in `src/theme.css`).
+  Resolved 2026-12-08 in #18: the owner chose `@fontsource/inter` and `@fontsource/jetbrains-mono` (5.3.1, OFL,
+  no dependencies), weights 400/600/700 and 400/700, bundled; `main.ts` waits for the mono font before xterm opens.
+- The catalog loads once at start; a host added from the CLI shows after a restart (010 brings editing in the GUI).

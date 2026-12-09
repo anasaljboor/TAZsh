@@ -16,11 +16,12 @@ approved_dependencies:
   - "@bufbuild/protobuf"
   - "@bufbuild/protoc-gen-es"           # tool only, run by buf generate
   - vitest                              # dev only
+  - jsdom                               # dev only, the DOM for Vitest component tests (owner, 2026-12-08)
   - "@playwright/test"                  # dev only
   - eslint + eslint-plugin-svelte + typescript-eslint   # dev only, for the no-HTML rule
   - github.com/Microsoft/go-winio        # Windows only: the OpenSSH agent named pipe, with deadlines
   - golang.org/x/sys                     # already indirect; becomes direct for Windows ACLs
-  - Inter, JetBrains Mono               # font files (OFL), bundled
+  - Inter, JetBrains Mono               # font files (OFL), bundled: @fontsource/inter, @fontsource/jetbrains-mono (owner, 2026-12-08)
 approved_network:
   - npm registry, for `npm ci` in gui/frontend only
 ---

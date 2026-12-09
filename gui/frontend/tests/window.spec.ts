@@ -1,7 +1,83 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { CloseReason } from "../src/gen/tazsh/v1/session_pb";
+import { fake } from "./fake";
 
-test("the built app opens", async ({ page }) => {
+const rows = (page: Page) => page.locator(".xterm-rows");
+
+// Keyboard only: open acme, then acme / prod, then Enter on db-1.
+async function connectDb1(page: Page) {
   await page.goto("/");
-  await expect(page).toHaveTitle("TAZsh");
-  await expect(page.getByRole("heading", { name: "TAZsh" })).toBeVisible();
+  await expect(page.getByRole("treeitem").first()).toContainText("acme");
+  for (const k of ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowDown", "Enter"]) await page.keyboard.press(k);
+}
+
+test("connect a host: the tab names it with its env, output shows, keys go to the session, the end is shown", async ({ page }) => {
+  const app = await fake(page);
+  await connectDb1(page);
+
+  await expect.poll(() => app.calls("session.open")).toHaveLength(1);
+  expect(app.calls("session.open")[0]).toMatchObject({ hostRef: "h2", pty: true, interactive: false });
+  const tab = page.getByLabel("Session", { exact: true });
+  await expect(tab).toContainText("acme / prod / db-1");
+  await expect(tab).toContainText("PROD");
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to acme / prod / db-1");
+
+  await app.emit({ event: { case: "sessionData", value: { sessionId: "s1", data: new TextEncoder().encode("db-1$ ") } } });
+  await expect(rows(page)).toContainText("db-1$");
+  await expect.poll(() => app.acks).toEqual([6]); // acknowledged once written
+
+  await page.keyboard.type("ls\r");
+  await expect.poll(() => app.calls("session.input").map((r) => new TextDecoder().decode((r as { data: Uint8Array }).data)).join(""))
+    .toBe("ls\r");
+
+  await app.emit({ event: { case: "sessionClosed", value: { sessionId: "s1", reason: CloseReason.EXITED, exitCode: 3 } } });
+  await expect(page.getByText("Session exited with code 3.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Reconnect" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => app.calls("session.open")).toHaveLength(2);
 });
+
+test("connecting another host asks first; Cancel is the default and Escape keeps the session", async ({ page }) => {
+  const app = await fake(page);
+  await connectDb1(page);
+  await expect(page.getByRole("contentinfo")).toContainText("Connected");
+
+  await page.keyboard.press("F6");
+  await page.keyboard.press("ArrowDown"); // acme / staging
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown"); // web-1
+  await page.keyboard.press("Enter");
+  const ask = page.getByRole("alertdialog");
+  await expect(ask).toContainText("Close acme / prod / db-1 and connect to acme / staging / web-1?");
+  await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  expect(app.calls("session.close")).toHaveLength(0);
+
+  await page.keyboard.press("Enter");
+  await ask.getByRole("button", { name: "Close and connect" }).click();
+  await expect.poll(() => app.calls("session.open")).toHaveLength(2);
+  expect(app.calls("session.close")).toEqual([expect.objectContaining({ sessionId: "s1" })]);
+});
+
+test("a failed connect shows the app's error and offers to try again", async ({ page }) => {
+  await fake(page, { fail: { "session.open": { code: 9, message: "unknown host key for [10.0.0.5]:22" } } });
+  await connectDb1(page);
+  await expect(page.getByRole("contentinfo")).toContainText("unknown host key for [10.0.0.5]:22");
+  await expect(page.getByRole("button", { name: "Reconnect" })).toBeFocused();
+});
+
+// shortcut: goldens for macOS only (fonts differ per OS); add Linux and Windows ones from CI when bundled fonts make them stable.
+for (const scheme of ["dark", "light"] as const) {
+  test(`looks right in ${scheme}`, async ({ page }) => {
+    test.skip(!(await page.evaluate(() => navigator.userAgent.includes("Mac"))), "goldens are recorded on macOS");
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 960, height: 540 });
+    const app = await fake(page);
+    await connectDb1(page);
+    await app.emit({ event: { case: "sessionData", value: { sessionId: "s1", data: new TextEncoder().encode("Last login: never\r\ndb-1$ ") } } });
+    await expect(rows(page)).toContainText("db-1$");
+    await page.keyboard.press("F6");
+    await expect(page).toHaveScreenshot(`window-${scheme}.png`, { maxDiffPixelRatio: 0.01 });
+  });
+}
