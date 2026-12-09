@@ -1,7 +1,7 @@
 ---
 id: 008
 title: Desktop slice — Wails window on macOS, Linux and Windows, group sidebar, one terminal tab, prompts as dialogs
-status: ready
+status: done # manual check: macOS only (2026-12-09); Linux and Windows open
 depends_on: [007b]
 # Approved by the owner by merging the PR that sets status: ready. Versions are pinned exactly when added.
 approved_dependencies:
