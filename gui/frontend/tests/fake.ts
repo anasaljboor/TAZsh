@@ -3,7 +3,9 @@
 import { create, fromBinary, toBinary, type DescMessage, type MessageInitShape } from "@bufbuild/protobuf";
 import type { Page } from "@playwright/test";
 import { fromBase64, toBase64 } from "../src/bridge";
-import { GetCatalogResponseSchema, ResolveHostRequestSchema, ResolveHostResponseSchema } from "../src/gen/tazsh/v1/catalog_pb";
+import {
+  GetCatalogResponseSchema, ResolveHostRequestSchema, ResolveHostResponseSchema, type GetCatalogResponse,
+} from "../src/gen/tazsh/v1/catalog_pb";
 import { ErrorSchema, type Error as AppError } from "../src/gen/tazsh/v1/error_pb";
 import {
   EventSchema, PromptAnswerSchema, PromptAskSchema, SessionCloseRequestSchema, SessionInputRequestSchema, SessionOpenRequestSchema,
@@ -16,7 +18,9 @@ export type Seen = { method: string; request: unknown };
 export async function fake(page: Page, opts: {
   fail?: Record<string, MessageInitShape<typeof ErrorSchema>>;
   ask?: MessageInitShape<typeof PromptAskSchema>; // session.open asks this first and waits for the answer
+  catalog?: GetCatalogResponse;
 } = {}) {
+  const catalog = opts.catalog ?? fixture;
   const seen: Seen[] = [];
   const acks: number[] = [];
   const answers: { promptId: string; answer: MessageInitShape<typeof PromptAnswerSchema> }[] = [];
@@ -61,10 +65,10 @@ export async function fake(page: Page, opts: {
     }
     switch (method) {
       case "catalog.get":
-        return ok(toBase64(toBinary(GetCatalogResponseSchema, fixture)));
+        return ok(toBase64(toBinary(GetCatalogResponseSchema, catalog)));
       case "host.resolve": {
         const ref = (seen.at(-1)!.request as { hostRef: string }).hostRef;
-        const config = fixture.resolutions.find((r) => r.hostId === ref)?.config;
+        const config = catalog.resolutions.find((r) => r.hostId === ref)?.config;
         return ok(toBase64(toBinary(ResolveHostResponseSchema, create(ResolveHostResponseSchema, { config }))));
       }
       case "session.open":

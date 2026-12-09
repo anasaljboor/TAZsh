@@ -1,6 +1,6 @@
 <script lang="ts">
-  // One xterm.js terminal: output in, keys and size out. Only the fit addon (spec 008, Part 6);
-  // the title from terminal output is never used.
+  // One xterm.js terminal: output in, keys and size out. Only the fit addon (spec 008, Part 6): no clipboard
+  // addon, so OSC 52 writes do nothing; onTitleChange is never used, so OSC 0/2 cannot set the window title.
   import { FitAddon } from "@xterm/addon-fit";
   import { Terminal } from "@xterm/xterm";
   import "@xterm/xterm/css/xterm.css";
@@ -42,7 +42,10 @@
   }
 
   onMount(() => {
-    term = new Terminal({ fontFamily: getComputedStyle(el).getPropertyValue("--mono"), fontSize: 13, theme: theme() });
+    term = new Terminal({
+      fontFamily: getComputedStyle(el).getPropertyValue("--mono"), fontSize: 13, theme: theme(),
+      linkHandler: { activate: () => {} }, // OSC 8 links from the server are not clickable (spec 008, Part 6)
+    });
     fit = new FitAddon();
     term.loadAddon(fit);
     term.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && shortcut(e)));
