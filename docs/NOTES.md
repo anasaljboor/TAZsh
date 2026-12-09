@@ -364,3 +364,22 @@ hundreds of hosts. Four bugs found, all fixed with a test that failed first:
   silently; Check runs after every create); the bridge's hold, Ack and close paths; event order across `opening`;
   `log.Fatal` in `gui/main.go` (app.New fails only without Paths, so a user never sees it).
 - Still open from audit run-5: hardening notes 3, 4, 6, 7, 8 and 9 (entry above).
+
+### 2026-12-09 — GUI polish from the macOS manual check, on `fix/008-polish`
+
+- **End text:** when a session ends, the banner and the status line show one sentence ("Session exited with code
+  3."). Before, the status line still said "Connected to …".
+- **Connect errors with a dialog** (host key mismatch, key file, passphrase, auth): the dialog keeps the full
+  text. The banner and status line show a summary ("Host key mismatch — connection refused."). Errors without a
+  dialog still show their full message, since nothing else shows it.
+- **One period:** a message that already ends with "." gets no second one ("…again.." before).
+- **Startup without a usable home folder:** with HOME pointing at a deleted folder, or empty, the WebView loaded
+  nothing and the window stayed blank. The frontend never ran, so it cannot report this.
+  - `gui/main.go` checks the home folder first (`homeProblem`). If there is a problem, it opens no window and shows
+    a native error dialog naming the folder, with a Quit button.
+  - When the home folder is fine but the catalog cannot be read (a database owned by another user, an unusable
+    data folder), the window shows "TAZsh cannot read its hosts", the reason, and Try again. Before, it showed
+    only the status line.
+  - Not checked: the native dialog itself on screen. This session cannot inspect or capture windows, so it is a
+    manual check on macOS (`env -u TAZSH_HOME HOME=/nonexistent ./bin/tazsh-gui`), and on Windows with
+    USERPROFILE unset.

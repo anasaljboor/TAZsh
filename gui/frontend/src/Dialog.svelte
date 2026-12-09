@@ -10,10 +10,18 @@
         done: (a: MessageInitShape<typeof PromptAnswerSchema>) => Promise<void> }
     | { kind: "error"; path: string; error: AppError; done: (retry: boolean) => void };
 
-  /** The connect errors that get their own dialog; the rest show in the tab and status line. */
-  export const dialogErrors = new Set([
-    ErrorCode.HOST_KEY_MISMATCH, ErrorCode.KEY_FILE_UNREADABLE, ErrorCode.KEY_PASSPHRASE_WRONG, ErrorCode.AUTH_FAILED,
-  ]);
+  /**
+   * The connect errors that get their own dialog, which shows the full text; the tab and status line show
+   * this summary. Other errors show their full message there.
+   */
+  const summaries: Record<number, string> = {
+    [ErrorCode.HOST_KEY_MISMATCH]: "Host key mismatch — connection refused",
+    [ErrorCode.KEY_FILE_UNREADABLE]: "Key file cannot be used — not connected",
+    [ErrorCode.KEY_PASSPHRASE_WRONG]: "Wrong passphrase — not connected",
+    [ErrorCode.AUTH_FAILED]: "Authentication failed — not connected",
+  };
+  export const dialogErrors = new Set(Object.keys(summaries).map(Number));
+  export const summary = (e: AppError) => summaries[e.code] ?? e.message;
 </script>
 
 <script lang="ts">

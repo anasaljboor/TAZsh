@@ -2,7 +2,7 @@
   // The window (spec 008, Parts 4 and 5): sidebar, one terminal tab, status line, and dialogs one at a time.
   import { onMount, tick } from "svelte";
   import { CallFailed, type Bridge } from "./bridge";
-  import Dialog, { dialogErrors, type Ask } from "./Dialog.svelte";
+  import Dialog, { dialogErrors, summary, type Ask } from "./Dialog.svelte";
   import EnvBadge from "./EnvBadge.svelte";
   import { envName } from "./catalog";
   import {
@@ -48,15 +48,19 @@
   function resolution(h: Host) {
     return catalog?.resolutions.find((r) => r.hostId === h.id);
   }
+  /** text as a sentence: a period unless it has one. */
+  const sentence = (text: string) => (text.endsWith(".") ? text : text + ".");
   function fail(e: unknown) {
     status = { text: e instanceof CallFailed ? e.error.message : String(e), error: true };
   }
 
+  let loadError = $state<string>(); // why the catalog cannot be read (its database or folder): shown in the window
   async function load() {
     try {
       catalog = await bridge.call("catalog.get", [GetCatalogRequestSchema, {}], GetCatalogResponseSchema);
+      loadError = undefined;
     } catch (e) {
-      fail(e);
+      loadError = e instanceof CallFailed ? e.error.message : String(e);
     }
   }
 
@@ -129,8 +133,7 @@
     } catch (e) {
       if (tab !== t) return;
       dropPrompts();
-      end(e instanceof CallFailed ? e.error.message : String(e), false);
-      fail(e);
+      end(e instanceof CallFailed ? summary(e.error) : String(e), false); // a dialog below shows the full text
       if (e instanceof CallFailed && dialogErrors.has(e.error.code)) {
         const q: Ask = { kind: "error", path: host.path, error: e.error, done: (retry) => (hide(q), retry && void open(host)) };
         show(q);
@@ -152,25 +155,27 @@
     void open(host, true);
   }
 
+  /** The tab ends with text, shown in its banner and the status line alike. */
   function end(text: string, ok: boolean) {
     tab!.state = "ended";
-    tab!.ended = text;
+    tab!.ended = sentence(text);
     tab!.ok = ok;
+    status = { text: tab!.ended, error: !ok };
     queueMicrotask(() => reconnectBtn?.focus());
   }
 
   function ended(c: SessionClosed) {
     switch (c.reason) {
       case CloseReason.EXITED:
-        return end(`exited with code ${c.exitCode}`, c.exitCode === 0);
+        return end(`Session exited with code ${c.exitCode}`, c.exitCode === 0);
       case CloseReason.SIGNALED:
-        return end(`killed by signal ${c.signal}`, false);
+        return end(`Session killed by signal ${c.signal}`, false);
       case CloseReason.CONNECTION_LOST:
-        return end(`connection lost${c.error ? ": " + c.error.message : ""}`, false);
+        return end(`Session connection lost${c.error ? ": " + c.error.message : ""}`, false);
       case CloseReason.FAILED:
-        return end(`could not start${c.error ? ": " + c.error.message : ""}`, false);
+        return end(`Session could not start${c.error ? ": " + c.error.message : ""}`, false);
       default:
-        return end("closed", true);
+        return end("Session closed", true);
     }
   }
 
@@ -271,11 +276,17 @@
     {/if}
     {#if tab?.state === "ended"}
       <div class="bar" class:ok={tab.ok} role="status">
-        <span>Session {tab.ended}.</span>
+        <span>{tab.ended}</span>
         <button bind:this={reconnectBtn} onclick={() => tab && connect(tab.host)}>Reconnect</button>
       </div>
     {/if}
-    {#if !tab}
+    {#if loadError && !tab}
+      <div class="load-error" role="alert">
+        <p><b>TAZsh cannot read its hosts.</b></p>
+        <p class="mono">{loadError}</p>
+        <button onclick={load}>Try again</button>
+      </div>
+    {:else if !tab}
       <p class="hint">Pick a host and press Enter to connect.</p>
     {/if}
     <div class="terminal" class:hidden={!tab}>
@@ -377,6 +388,16 @@
   .hint {
     margin: auto;
     color: var(--muted);
+  }
+  .load-error {
+    margin: auto;
+    max-width: 60ch;
+    padding: 0 16px;
+  }
+  .load-error .mono {
+    font-family: var(--mono);
+    color: var(--error);
+    overflow-wrap: anywhere;
   }
   .terminal {
     display: flex;

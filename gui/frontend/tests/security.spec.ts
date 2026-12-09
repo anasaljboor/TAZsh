@@ -85,7 +85,7 @@ test("hostile text in every surface stays text: sidebar, search, tab, dialogs, n
 
   await app.emit({ event: { case: "sessionData", value: { sessionId: "s1", data: new TextEncoder().encode(all) } } });
   await app.emit({ event: { case: "sessionClosed", value: { sessionId: "s1", reason: CloseReason.CONNECTION_LOST, error: { message: all } } } });
-  await expect(page.getByText("Session connection lost")).toContainText(html);
+  await expect(page.getByRole("main").getByText("Session connection lost")).toContainText(html);
   await inert(page);
 });
 

@@ -39,7 +39,8 @@ test("connect a host: the tab names it with its env, output shows, keys go to th
     .toBe("ls\r");
 
   await app.emit({ event: { case: "sessionClosed", value: { sessionId: "s1", reason: CloseReason.EXITED, exitCode: 3 } } });
-  await expect(page.getByText("Session exited with code 3.")).toBeVisible();
+  await expect(page.getByRole("main").getByText("Session exited with code 3.")).toBeVisible();
+  await expect(page.getByRole("contentinfo")).toContainText("Session exited with code 3.");
   await expect(page.getByRole("button", { name: "Reconnect" })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("alertdialog", { name: "Connect to PROD?" })).toBeVisible(); // asked again on reconnect
@@ -151,4 +152,48 @@ test("the server learns the terminal's real size: the terminal is hidden until t
     const sizes = [...app.calls("session.open"), ...app.calls("session.resize")].map((r) => (r as { size: { rows: number } }).size.rows);
     return sizes.at(-1) === (await rows(page).locator("> div").count());
   }).toBe(true);
+});
+
+// From the macOS manual check (2026-12-09).
+test("when a session ends, the status line says what the banner says, with one period", async ({ page }) => {
+  const app = await fake(page);
+  await page.goto("/");
+  await expect(page.getByRole("treeitem").first()).toBeVisible();
+  for (const k of ["ArrowDown", "ArrowRight", "ArrowDown", "Enter"]) await page.keyboard.press(k); // homelab / pi
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to homelab / pi");
+  await app.emit({ event: { case: "sessionClosed", value: {
+    sessionId: "s1", reason: CloseReason.FAILED, error: { message: "no shell; log in again." } } } });
+  const banner = page.getByRole("main").getByRole("status");
+  await expect(banner).toContainText("Session could not start: no shell; log in again.");
+  await expect(banner).not.toContainText("..");
+  await expect(page.getByRole("contentinfo").getByRole("status")).toHaveText(await banner.locator("span").innerText());
+});
+
+test("a connect error with a dialog: the full text in the dialog, a short summary in the banner and status line", async ({ page }) => {
+  const full = "connect acme / prod / db-1: HOST KEY MISMATCH for [10.0.0.5]:22: the server offered ssh-ed25519 SHA256:new";
+  await fake(page, { fail: { "session.open": { code: ErrorCode.HOST_KEY_MISMATCH, message: full,
+    hostKeyMismatch: { host: "[10.0.0.5]:22", type: "ssh-ed25519", fingerprint: "SHA256:new", known: [] } } } });
+  await connectDb1(page);
+  const panel = page.getByRole("alertdialog", { name: "Host key mismatch" });
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(panel).toBeHidden();
+  const summary = "Host key mismatch — connection refused.";
+  await expect(page.getByRole("main").getByRole("status")).toContainText(summary);
+  await expect(page.getByRole("contentinfo").getByRole("status")).toHaveText(summary);
+  await expect(page.getByRole("main")).not.toContainText("SHA256:new");
+  await expect(page.getByRole("contentinfo")).not.toContainText("SHA256:new");
+});
+
+test("when the catalog cannot be read, the window says so and can try again", async ({ page }) => {
+  await fake(page, { fail: { "catalog.get": { code: ErrorCode.INTERNAL, message: "open /home/me/.config/tazsh/tazsh.db: owned by another user" } } });
+  await page.goto("/");
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("TAZsh cannot read its hosts");
+  await expect(alert).toContainText("owned by another user");
+  await page.unrouteAll();
+  await fake(page);
+  await alert.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("treeitem").first()).toBeVisible();
+  await expect(alert).toBeHidden();
 });
