@@ -481,3 +481,12 @@ func TestWarningsOnFailure(t *testing.T) {
 		t.Errorf("resolve: host %v", h)
 	}
 }
+
+// On Windows the account is DOMAIN\name; a server knows the login name only (spec 008 review).
+func TestLoginName(t *testing.T) {
+	for in, want := range map[string]string{`DESKTOP-1\alice`: "alice", `ACME\bob`: "bob", "carol": "carol", "": ""} {
+		if got := loginName(in); got != want {
+			t.Errorf("loginName(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

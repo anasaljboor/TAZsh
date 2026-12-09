@@ -136,3 +136,19 @@ for (const scheme of ["dark", "light"] as const) {
     await expect(page).toHaveScreenshot(`window-${scheme}.png`, { maxDiffPixelRatio: 0.01 });
   });
 }
+
+test("the server learns the terminal's real size: the terminal is hidden until the first connect", async ({ page }) => {
+  const app = await fake(page, { ask: { kind: PromptKind.PASSWORD, message: "Password: ", secret: true } });
+  await page.goto("/");
+  await expect(page.getByRole("treeitem").first()).toBeVisible();
+  for (const k of ["ArrowDown", "ArrowRight", "ArrowDown", "Enter"]) await page.keyboard.press(k); // homelab / pi
+  await expect(page.getByRole("dialog", { name: "Password" })).toBeVisible();
+  await page.keyboard.type("pw");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("contentinfo")).toContainText("Connected to homelab / pi");
+  // The size the server was told last (open, then any resize) is the terminal's own.
+  await expect.poll(async () => {
+    const sizes = [...app.calls("session.open"), ...app.calls("session.resize")].map((r) => (r as { size: { rows: number } }).size.rows);
+    return sizes.at(-1) === (await rows(page).locator("> div").count());
+  }).toBe(true);
+});

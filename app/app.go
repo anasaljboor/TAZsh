@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/user"
 	"runtime"
+	"strings"
 	"sync"
 
 	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
@@ -47,9 +48,18 @@ func (OSPaths) AgentSocket() string {
 // User is the login name the defaults fall back to.
 func (OSPaths) User() string {
 	if u, err := user.Current(); err == nil {
-		return u.Username
+		return loginName(u.Username)
 	}
 	return os.Getenv("USER")
+}
+
+// loginName drops the DOMAIN\ that Windows account names carry: the server knows the name only.
+func loginName(account string) string {
+	_, name, found := strings.Cut(account, `\`)
+	if !found {
+		return account
+	}
+	return name
 }
 
 // Options are the platform services an App runs on.

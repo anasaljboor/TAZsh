@@ -341,3 +341,26 @@ needs_validation, 10 hardening notes.
   error still propagates.
 - **Held Enter:** a repeated Enter in a question's field is ignored, so a key held from the terminal cannot send
   an empty answer; a fresh press still submits.
+
+### 2026-12-09 — `/ponytail-review` of spec 008 (gui/, gui/bind, internal/private, app/) on `fix/008-review`
+
+Reviewed main at 62699df, parts 1–6 plus the audit fixes. Expected load: one person, one window, a catalog of
+hundreds of hosts. Four bugs found, all fixed with a test that failed first:
+- **⌘W quit the app on macOS.** Wails installs its default menu, whose File → Close Window takes ⌘W; a menu key
+  comes before the page, so the session's key closed the window and ended every session. The same menu had
+  View → Reload on ⌘R: the frontend would forget the sessions it opened, while they stayed open in Go with their
+  output held and their questions unseen. Its Help → Learn More loaded https://wails.io into the window that holds
+  the bridge.
+  - Fix: `gui/main.go` sets its own menu: App, Edit and Window, without File, View and Help (`TestMenu`).
+  - Manual check (macOS): ⌘W closes the session, ⌘Q quits, ⌘C/⌘V work in the dialogs' fields.
+- **The server was told 80×24 on the first connect.** The terminal is hidden until there is a tab, so
+  `term.size()` read xterm's default size; resizes while connecting are not sent. The pty stayed at 80×24 under
+  a larger terminal. Fix: once session.open returns, App sends the terminal's size if it changed (Playwright
+  test "the server learns the terminal's real size").
+- **Windows default user was `DOMAIN\name`.** `user.Current().Username` carries the domain there, and that was
+  the login name sent to servers that had no user set. Fix: `loginName` keeps the name after the backslash.
+  Hosts and identities that set a user are unchanged (`TestLoginName`).
+- Checked and left as is: `internal/private` on both platforms (an existing file or directory is never loosened
+  silently; Check runs after every create); the bridge's hold, Ack and close paths; event order across `opening`;
+  `log.Fatal` in `gui/main.go` (app.New fails only without Paths, so a user never sees it).
+- Still open from audit run-5: hardening notes 3, 4, 6, 7, 8 and 9 (entry above).
