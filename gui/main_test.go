@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+	"google.golang.org/protobuf/proto"
+
+	pb "github.com/anasaljboor/tazsh/gen/go/tazsh/v1"
+	"github.com/anasaljboor/tazsh/gui/bind"
+)
+
+// echoApp answers every call with method name + request, and fails "fail" with HOST_KEY_UNKNOWN.
+type echoApp struct{}
+
+func (echoApp) Call(_ context.Context, method string, req []byte) ([]byte, error) {
+	if method == "fail" {
+		b, _ := proto.Marshal(&pb.Error{Code: pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN})
+		return b, errors.New("unknown host key")
+	}
+	return append([]byte(method), req...), nil
+}
+func (echoApp) Subscribe(func(*pb.Event)) func()       { return func() {} }
+func (echoApp) Respond(string, *pb.PromptAnswer) error { return nil }
+func (echoApp) SessionDone(string) <-chan struct{}     { return make(chan struct{}) }
+
+// The frontend's transport (frontend/src/wails.ts) and Wails' bindings agree: the method names it
+// calls exist, []byte travels as base64, and a failure's cause is {"error": base64 pb.Error}.
+func TestFrontendTransportMatchesBindings(t *testing.T) {
+	ts, err := os.ReadFile("frontend/src/wails.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := regexp.MustCompile(`const bridge = "([^"]+)"`).FindSubmatch(ts)
+	if prefix == nil || !strings.Contains(string(ts), `"`+bind.Event+`"`) {
+		t.Fatalf("wails.ts does not name the bridge type and the %q event", bind.Event)
+	}
+	b, closeB := bind.New(echoApp{}, func([]byte) {})
+	defer closeB()
+	application.New(application.Options{Name: "test"}) // Bindings log through the app; it is never run
+	bs := application.NewBindings(nil, nil)
+	if err := bs.Add(application.NewService(b)); err != nil {
+		t.Fatal(err)
+	}
+	call := func(method string, args ...string) (any, error) {
+		m := bs.Get(&application.CallOptions{MethodName: string(prefix[1]) + method})
+		if m == nil {
+			t.Fatalf("wails.ts calls %s%s, which is not bound", prefix[1], method)
+		}
+		raw := make([]json.RawMessage, len(args))
+		for i, a := range args {
+			raw[i] = json.RawMessage(a)
+		}
+		return m.Call(context.Background(), raw)
+	}
+
+	got, err := call("Call", `"catalog.get"`, `"AQI="`) // request bytes 01 02, base64 as the frontend sends them
+	if err != nil || string(got.([]byte)) != "catalog.get\x01\x02" {
+		t.Errorf("Call = %q, %v", got, err)
+	}
+	_, err = call("Call", `"fail"`, `""`)
+	wire, _ := json.Marshal(err) // what reaches the frontend
+	var rejected struct {
+		Cause struct{ Error []byte } `json:"cause"`
+	}
+	e := &pb.Error{}
+	if jerr := json.Unmarshal(wire, &rejected); jerr != nil || proto.Unmarshal(rejected.Cause.Error, e) != nil ||
+		e.GetCode() != pb.ErrorCode_ERROR_CODE_HOST_KEY_UNKNOWN {
+		t.Errorf("failure reached the frontend as %s, want cause.error = encoded HOST_KEY_UNKNOWN", wire)
+	}
+	if _, err := call("Respond", `"p1"`, `""`); err != nil {
+		t.Errorf("Respond: %v", err)
+	}
+	if _, err := call("Ack", `"s1"`, `5`); err != nil {
+		t.Errorf("Ack: %v", err)
+	}
+}

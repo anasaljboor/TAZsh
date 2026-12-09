@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"os/user"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -64,7 +63,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		args = []string{"ui"}
 	}
 	in, _ := stdin.(*os.File)
-	a, err := app.New(app.Options{Paths: app.OSPaths{}, DefaultUser: osUser(), AgentSocket: app.OSPaths{}.AgentSocket(),
+	a, err := app.New(app.Options{Paths: app.OSPaths{}, DefaultUser: app.OSPaths{}.User(), AgentSocket: app.OSPaths{}.AgentSocket(),
 		Prompter: termPrompter{in: in, out: stderr}})
 	if err != nil {
 		fmt.Fprintln(stderr, "tazsh:", err)
@@ -118,14 +117,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-// osUser is the login name the defaults fall back to.
-func osUser() string {
-	if u, err := user.Current(); err == nil {
-		return u.Username
-	}
-	return os.Getenv("USER")
 }
 
 // maxImport bounds what import reads: the whole file crosses the app API as bytes.
