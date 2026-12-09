@@ -110,8 +110,9 @@
     const t = tab; // the $state proxy: compared below to see whether another connect replaced it
     term.reset();
     status = { text: `Connecting to ${host.path}…`, error: false };
+    const size = term.size();
     const call = bridge.call("session.open", [SessionOpenRequestSchema, {
-      hostRef: host.id, pty: true, size: term.size(),
+      hostRef: host.id, pty: true, size,
       interactive: true, openRef: ref,
     }], SessionOpenResponseSchema);
     opening = call.catch(() => {});
@@ -120,6 +121,9 @@
       if (tab !== t) return void close(sessionId);
       tab.id = sessionId;
       tab.state = "open";
+      // Hidden before the first connect, or resized while connecting (resizes wait for the session): send the size now.
+      const now = term.size();
+      if (now.cols !== size.cols || now.rows !== size.rows) resize(now.cols, now.rows);
       status = { text: `Connected to ${host.path}`, error: false };
       term.focus();
     } catch (e) {

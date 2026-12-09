@@ -81,3 +81,25 @@ func TestFrontendTransportMatchesBindings(t *testing.T) {
 		t.Errorf("Ack: %v", err)
 	}
 }
+
+// The app's menu keeps the edit keys and Quit, and drops what Wails' default macOS menu adds:
+// Close Window on ⌘W (the session's key: it would end every session), Reload on ⌘R (the frontend
+// would forget the sessions it opened) and Help → Learn More (it loads a remote site into the window).
+func TestMenu(t *testing.T) {
+	application.New(application.Options{Name: "test"}) // roles read the app's name; it is never run
+	m := menu()
+	for _, r := range []application.Role{application.Copy, application.Paste, application.SelectAll, application.Undo} {
+		if m.FindByRole(r) == nil {
+			t.Errorf("role %d missing", r)
+		}
+	}
+	for _, r := range []application.Role{application.CloseWindow, application.Reload, application.ForceReload,
+		application.OpenDevTools, application.HelpMenu, application.FileMenu, application.ViewMenu} {
+		if m.FindByRole(r) != nil {
+			t.Errorf("role %d present", r)
+		}
+	}
+	if m.FindByLabel("Learn More") != nil {
+		t.Error("Learn More present")
+	}
+}
