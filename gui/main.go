@@ -4,7 +4,11 @@ package main
 
 import (
 	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
 	"log"
+	"os"
 	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -32,6 +36,24 @@ func menu() *application.Menu {
 	return m
 }
 
+// homeProblem says what is wrong with the home folder, or nil. Without a usable one the WebView loads
+// nothing and the window stays blank (seen on macOS with HOME pointing at a deleted folder).
+func homeProblem(dir string) error {
+	if dir == "" {
+		return errors.New("your home folder is not set (HOME is empty)")
+	}
+	fi, err := os.Stat(dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return fmt.Errorf("your home folder %s does not exist", dir)
+	case err != nil:
+		return fmt.Errorf("your home folder %s cannot be used: %w", dir, err)
+	case !fi.IsDir():
+		return fmt.Errorf("your home folder %s is not a folder", dir)
+	}
+	return nil
+}
+
 func main() {
 	core, err := app.New(app.Options{Paths: app.OSPaths{}, DefaultUser: app.OSPaths{}.User(), AgentSocket: app.OSPaths{}.AgentSocket()})
 	if err != nil {
@@ -53,6 +75,20 @@ func main() {
 		},
 	})
 	wa.Menu.Set(menu())
+	home, _ := os.UserHomeDir() // "" when unset: homeProblem says so
+	if err := homeProblem(home); err != nil {
+		// No window: it would stay blank. Say why, then quit.
+		wa.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+			d := wa.Dialog.Error().SetTitle("TAZsh cannot start").
+				SetMessage(fmt.Sprintf("%s.\n\nSet HOME to your home folder, then open TAZsh again.", err))
+			d.AddButton("Quit").SetAsDefault().OnClick(wa.Quit)
+			d.Show()
+		})
+		if err := wa.Run(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	win := wa.Window.NewWithOptions(application.WebviewWindowOptions{Title: "TAZsh", Width: 1100, Height: 700, URL: "/"})
 	// Closing the window ends its sessions (spec 008 part 3); the app then quits.
 	win.OnWindowEvent(events.Common.WindowClosing, func(*application.WindowEvent) { closeBridge() })

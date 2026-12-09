@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -101,5 +102,29 @@ func TestMenu(t *testing.T) {
 	}
 	if m.FindByLabel("Learn More") != nil {
 		t.Error("Learn More present")
+	}
+}
+
+// With HOME missing or empty the WebView loads nothing and the window stays blank, so main checks it
+// first and says what is wrong in a native dialog (2026-12-09).
+func TestHomeProblem(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ dir, want string }{
+		{dir, ""},
+		{"", "is not set"},
+		{filepath.Join(dir, "gone"), "does not exist"},
+		{file, "is not a folder"},
+	} {
+		got := ""
+		if err := homeProblem(c.dir); err != nil {
+			got = err.Error()
+		}
+		if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+			t.Errorf("homeProblem(%q) = %q, want %q", c.dir, got, c.want)
+		}
 	}
 }
