@@ -5,6 +5,7 @@ package main
 import (
 	"embed"
 	"log"
+	"runtime"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -23,8 +24,10 @@ var assets embed.FS
 // session; Reload (⌘R) would make the frontend forget the sessions it opened; Help loads a remote site.
 func menu() *application.Menu {
 	m := application.NewMenu()
-	for _, r := range []application.Role{application.AppMenu, application.EditMenu, application.WindowMenu} {
-		m.AddRole(r)
+	m.AddRole(application.AppMenu) // macOS only; nil elsewhere
+	m.AddRole(application.EditMenu)
+	if runtime.GOOS == "darwin" { // elsewhere Wails' Window menu has Close Window on Ctrl+W, the shell's delete-word
+		m.AddRole(application.WindowMenu)
 	}
 	return m
 }
